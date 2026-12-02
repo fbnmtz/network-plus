@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "id": "fgm.network",
-  "name": "My Network",
+  "id": "fbnmtz.network-plus",
+  "name": "Network Plus",
   "version": "1.0.0",
-  "author": "Omarchy",
-  "description": "Wi-Fi list and connection state",
+  "author": "fbnmtz",
+  "description": "Network status, Wi-Fi management, and connection details",
   "kinds": [
     "bar-widget"
   ],
@@ -12,8 +12,8 @@
     "barWidget": "Panel.qml"
   },
   "barWidget": {
-    "displayName": "My Network",
-    "description": "Wi-Fi list and connection state",
+    "displayName": "Network Plus",
+    "description": "Network status, Wi-Fi management, and connection details",
     "category": "Network",
     "allowMultiple": false
   },

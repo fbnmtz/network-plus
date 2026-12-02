@@ -11,8 +11,8 @@ import "Model.js" as Model
 
 Panel {
   id: root
-  moduleName: "omarchy.network"
-  ipcTarget: "omarchy.network"
+  moduleName: "fbnmtz.network-plus"
+  ipcTarget: "fbnmtz.network-plus"
   // manageIpc: false so this panel can own the single IpcHandler the target
   // permits — needed for the toggleNetwork method below.
   manageIpc: false
@@ -235,7 +235,7 @@ Panel {
   }
 
   ShellIpc {
-    target: "omarchy.network"
+    target: "fbnmtz.network-plus"
 
     function open() { root.open() }
     function close() { root.close() }
