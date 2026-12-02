@@ -1,0 +1,12 @@
+
+{
+  "network.ipLabel": "IP",
+  "network.netmask": "Máscara de rede",
+  "network.gateway": "Gateway",
+  "network.interface": "Interface",
+  "network.macAddress": "MAC",
+  "network.copyIp": "Copiar IP",
+  "network.copyGateway": "Copiar Gateway", 
+  "network.copyInterface": "Copiar interface",
+  "network.copyMac": "Copiar endereço MAC"
+}

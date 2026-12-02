@@ -95,6 +95,18 @@ function formatHeaderFreq(mhz, fmt) {
   return f(ghz, ghz % 1 === 0 ? 0 : 1) + "ghz"
 }
 
+function prefixToNetmask(prefix) {
+  var p = parseInt(prefix, 10)
+  if (!isFinite(p) || p < 0 || p > 32) return ""
+  var mask = []
+  for (var i = 0; i < 4; i++) {
+    var bits = Math.min(p, 8)
+    mask.push(256 - Math.pow(2, 8 - bits))
+    p -= bits
+  }
+  return mask.join(".")
+}
+
 // Wi-Fi band state belongs in the selector section, not beside the hero name.
 // Ethernet has no equivalent selector, so keep its negotiated link speed here.
 function headerDetail(info, fmt) {
@@ -455,6 +467,7 @@ if (typeof module !== "undefined") {
     captivePortalUrl: captivePortalUrl,
     formatHeaderSpeed: formatHeaderSpeed,
     formatHeaderFreq: formatHeaderFreq,
+    prefixToNetmask: prefixToNetmask,
     headerDetail: headerDetail,
     bandLabel: bandLabel,
     bandSectionTitle: bandSectionTitle,

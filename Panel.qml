@@ -17,6 +17,8 @@ Panel {
   // permits — needed for the toggleNetwork method below.
   manageIpc: false
 
+  Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+
   // Centralized close so callers can't forget to drop the passphrase prompt.
   function close() {
     root.controller.hide()
@@ -30,7 +32,7 @@ Panel {
   }
 
   // Live connection details from `ip` / /sys / iw.
-  property var info: ({})  // { iface, type, ip, prefix, gateway, speed, duplex, ssid, signal, freq, bitrate, rx_bytes, tx_bytes, router_ping_ms, internet_ping_ms }
+  property var info: ({})  // { iface, type, ip, prefix, gateway, mac, speed, duplex, ssid, signal, freq, bitrate, rx_bytes, tx_bytes, router_ping_ms, internet_ping_ms }
 
   // Throughput tracking. Rates are computed as deltas between successive
   // `omarchy-network-status --verbose` samples (~1.5s apart via detailsPoll).
@@ -57,13 +59,13 @@ Panel {
   readonly property bool hasTransferStats: info.rx_bytes !== undefined
   property int connectionPhraseIndex: 0
   readonly property var connectionPhrases: [
-    Commons.I18n.t("network.phrase1"),
-    Commons.I18n.t("network.phrase2"),
-    Commons.I18n.t("network.phrase3"),
-    Commons.I18n.t("network.phrase4"),
-    Commons.I18n.t("network.phrase5"),
-    Commons.I18n.t("network.phrase6"),
-    Commons.I18n.t("network.phrase7")
+    strings.t("network.phrase1"),
+    strings.t("network.phrase2"),
+    strings.t("network.phrase3"),
+    strings.t("network.phrase4"),
+    strings.t("network.phrase5"),
+    strings.t("network.phrase6"),
+    strings.t("network.phrase7")
   ]
   readonly property string connectionPhrase: connectionPhrases[connectionPhraseIndex % connectionPhrases.length]
   readonly property bool networkManagerAvailable: Networking.backend === NetworkBackendType.NetworkManager
@@ -158,7 +160,7 @@ Panel {
   readonly property bool qrHeaderHasCursor: cursorActive && focusSection === "header" && headerIndex === qrHeaderIndex
   readonly property bool speedHeaderHasCursor: cursorActive && focusSection === "header" && headerIndex === speedHeaderIndex
   readonly property bool toggleHeaderHasCursor: cursorActive && focusSection === "header" && headerIndex === toggleHeaderIndex
-  readonly property string toggleHint: Networking.wifiEnabled ? Commons.I18n.t("network.turnWifiOff") : Commons.I18n.t("network.turnWifiOn")
+  readonly property string toggleHint: Networking.wifiEnabled ? strings.t("network.turnWifiOff") : strings.t("network.turnWifiOn")
   // China offers Alibaba's resolver in place of Cloudflare's and Google's
   // (docs/regions.md); the region comes with the DNS reading.
   property string region: "global"
@@ -826,7 +828,7 @@ Panel {
     cancelPasswordPrompt()
     var connection = ""
     if (info.type === "wifi") connection = info.ssid || "Wi-Fi"
-    else if (info.type === "ethernet") connection = Commons.I18n.t("network.ethernet")
+    else if (info.type === "ethernet") connection = strings.t("network.ethernet")
     bar.shell.summon("omarchy.speedtest", connection ? JSON.stringify({ connection: connection }) : "{}")
   }
 
@@ -1096,7 +1098,7 @@ Panel {
   // Pulls everything we want about the active route's interface in one shot.
   Process {
     id: detailsProc
-    command: ["omarchy-network-status", "--verbose"]
+    command: ["bash", "-c", "omarchy-network-status --verbose; dev=$(ip -j route get 1.1.1.1 2>/dev/null | jq -r '.[0].dev // empty'); [ -n \"$dev\" ] && [ -r \"/sys/class/net/$dev/address\" ] && printf 'mac\\t%s\\n' \"$(cat /sys/class/net/$dev/address)\""]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.updateDetails(text)
@@ -1240,9 +1242,9 @@ Panel {
   function finishActionTimeout() {
     if (!root.actionKind) return
     var reason
-    if (root.actionKind === "connect") reason = Commons.I18n.t("network.timedOutConnecting")
-    else if (root.actionKind === "disconnect") reason = Commons.I18n.t("network.timedOutDisconnecting")
-    else reason = Commons.I18n.t("network.timedOutForgetting")
+    if (root.actionKind === "connect") reason = strings.t("network.timedOutConnecting")
+    else if (root.actionKind === "disconnect") reason = strings.t("network.timedOutDisconnecting")
+    else reason = strings.t("network.timedOutForgetting")
     root.failureSsid = root.actionSsid
     root.failureKind = root.actionKind
     root.failureReason = reason
@@ -1289,8 +1291,8 @@ Panel {
     bar: root.bar
     text: root.icon
     active: root.restricted
-    tooltipText: root.hasCaptivePortal ? Commons.I18n.t("network.signInToNetwork")
-      : (root.restricted ? Commons.I18n.t("network.limitedAccess") : "")
+    tooltipText: root.hasCaptivePortal ? strings.t("network.signInToNetwork")
+      : (root.restricted ? strings.t("network.limitedAccess") : "")
 
     onPressed: function(b) {
       if (root.opened) root.close()
@@ -1463,7 +1465,7 @@ Panel {
             visible: root.canShareWifi || (root.switchingNetwork && root.switchHeldQr)
             enabled: root.canShareWifi
             iconText: "󰐲"
-            tooltipText: Commons.I18n.t("network.showQrCode")
+            tooltipText: strings.t("network.showQrCode")
             foreground: root.bar.foreground
             fontFamily: root.bar.fontFamily
             fontSize: Style.font.subtitle * 1.5
@@ -1478,7 +1480,7 @@ Panel {
             visible: root.canRunSpeedTest || (root.switchingNetwork && root.switchHeldSpeed)
             enabled: root.canRunSpeedTest
             iconText: "󰓅"
-            tooltipText: Commons.I18n.t("network.runSpeedTest")
+            tooltipText: strings.t("network.runSpeedTest")
             foreground: root.bar.foreground
             fontFamily: root.bar.fontFamily
             fontSize: Style.font.subtitle * 1.5
@@ -1523,13 +1525,13 @@ Panel {
             width: parent.width
 
             readonly property string title: {
-              if (root.switchingNetwork) return root.actionSsid || Commons.I18n.t("network.hidden")
+              if (root.switchingNetwork) return root.actionSsid || strings.t("network.hidden")
               // The HTTP restriction does not undo association. Show the live
               // SSID even before route/details polling has returned anything.
               if (root.kind === "wifi" && root.connectedWifiNetwork) return root.connectedWifiNetwork.name || "Wi-Fi"
               if (root.info.type === "wifi") return root.info.ssid || "Wi-Fi"
-              if (root.info.type === "ethernet") return Commons.I18n.t("network.ethernet")
-              return root.info.iface || (root.kind === "disconnected" ? Commons.I18n.t("network.disconnected") : Commons.I18n.t("network.noConnection"))
+              if (root.info.type === "ethernet") return strings.t("network.ethernet")
+              return root.info.iface || (root.kind === "disconnected" ? strings.t("network.disconnected") : strings.t("network.noConnection"))
             }
             readonly property string detail: root.switchingNetwork ? "" : root.headerDetail()
 
@@ -1547,16 +1549,16 @@ Panel {
             width: parent.width
             text: {
               // The sign-in button right below already says what a portal needs.
-              if (root.switchingNetwork) return Commons.I18n.t("network.connecting").toUpperCase()
+              if (root.switchingNetwork) return strings.t("network.connecting").toUpperCase()
               if (root.hasCaptivePortal) return ""
-              if (root.restricted) return Commons.I18n.t("network.limitedAccessHeader")
+              if (root.restricted) return strings.t("network.limitedAccessHeader")
               if (root.info.type === "wifi") {
                 if (root.canDisconnect) return root.connectionPhrase.toUpperCase()
-                if (root.kind === "disconnected") return Commons.I18n.t("network.notConnected")
+                if (root.kind === "disconnected") return strings.t("network.notConnected")
                 return ""
               }
               if (root.info.type === "ethernet") return root.connectionPhrase.toUpperCase()
-              if (root.kind === "disconnected") return Commons.I18n.t("network.notConnected")
+              if (root.kind === "disconnected") return strings.t("network.notConnected")
               return ""
             }
             visible: text !== ""
@@ -1575,7 +1577,7 @@ Panel {
         id: portalAction
         visible: root.hasCaptivePortal
         width: parent.width
-        text: Commons.I18n.t("network.openCaptivePortal")
+        text: strings.t("network.openCaptivePortal")
         iconText: "󰏌"
         foreground: root.bar.urgent
         accent: root.bar.urgent
@@ -1611,38 +1613,52 @@ Panel {
           // opened, once the first probe returned, shoving everything below
           // them down. They now hold their place and read "--" until there is
           // a sample, and while the internet is out of reach.
-          InfoLabel { text: Commons.I18n.t("network.ping") }
+          InfoLabel { text: strings.t("network.ping") }
           DetailValue {
             text: root.formatPingLatency(root.internetPingLatency)
             color: root.hasInternetPing && root.internetPingPacketLoss > 0 ? root.bar.urgent : root.bar.foreground
           }
-          InfoLabel { text: Commons.I18n.t("network.packetLoss") }
+          InfoLabel { text: strings.t("network.packetLoss") }
           DetailValue {
             text: root.formatPacketLoss(root.internetPingPacketLoss)
             color: root.hasInternetPing && root.internetPingPacketLoss > 0 ? root.bar.urgent : root.bar.foreground
           }
 
-          InfoLabel { text: Commons.I18n.t("network.receiving") }
+          InfoLabel { text: strings.t("network.receiving") }
           DetailValue { text: root.hasTransferStats ? root.formatRate(root.downloadRate) : "--" }
-          InfoLabel { text: Commons.I18n.t("network.sending") }
+          InfoLabel { text: strings.t("network.sending") }
           DetailValue { text: root.hasTransferStats ? root.formatRate(root.uploadRate) : "--" }
 
-          InfoLabel { text: Commons.I18n.t("network.downloaded") }
+          InfoLabel { text: strings.t("network.downloaded") }
           DetailValue { text: root.hasTransferStats ? root.formatBytes(parseFloat(root.info.rx_bytes || "0")) : "--" }
-          InfoLabel { text: Commons.I18n.t("network.uploaded") }
+          InfoLabel { text: strings.t("network.uploaded") }
           DetailValue { text: root.hasTransferStats ? root.formatBytes(parseFloat(root.info.tx_bytes || "0")) : "--" }
 
-          InfoLabel { text: Commons.I18n.t("network.ipAddress") }
+          InfoLabel { text: strings.t("network.ipAddress") }
           DetailValue {
-            text: root.info.ip || "--"
+            text: root.info.ip ? (root.info.ip + (root.info.prefix ? "/" + root.info.prefix : "")) : "--"
             copyable: !!root.info.ip
-            tooltipText: Commons.I18n.t("network.copyIp")
+            tooltipText: strings.t("network.copyIp")
+            hoverText: Model.prefixToNetmask(root.info.prefix)
           }
-          InfoLabel { text: Commons.I18n.t("network.gateway") }
+          InfoLabel { text: strings.t("network.gateway") }
           DetailValue {
             text: root.info.gateway || "--"
             copyable: !!root.info.gateway
-            tooltipText: Commons.I18n.t("network.copyGateway")
+            tooltipText: strings.t("network.copyGateway")
+          }
+
+          InfoLabel { text: strings.t("network.interface") }
+          DetailValue {
+            text: root.info.iface || "--"
+            copyable: !!root.info.iface
+            tooltipText: strings.t("network.copyInterface")
+          }
+          InfoLabel { text: strings.t("network.macAddress") }
+          DetailValue {
+            text: root.info.mac || "--"
+            copyable: !!root.info.mac
+            tooltipText: strings.t("network.copyMac")
           }
         }
       }
@@ -1683,7 +1699,7 @@ Panel {
 
             PanelSectionHeader {
               id: bandAutoLabel
-              text: Commons.I18n.t("network.automatic")
+              text: strings.t("network.automatic")
               foreground: root.bar.foreground
               fontFamily: root.bar.fontFamily
               anchors.verticalCenter: parent.verticalCenter
@@ -1716,8 +1732,8 @@ Panel {
               PanelToolTip {
                 visible: bandAutoSwitch.containsMouse
                 text: root.bandPinned
-                  ? Commons.I18n.t("network.bandAutoTooltip")
-                  : Commons.I18n.t("network.stayOnBand").arg(root.bandLabel(root.bandCurrent))
+                  ? strings.t("network.bandAutoTooltip")
+                  : strings.t("network.stayOnBand").arg(root.bandLabel(root.bandCurrent))
                 fontFamily: root.bar.fontFamily
               }
             }
@@ -1788,7 +1804,7 @@ Panel {
         spacing: Style.space(10)
 
         PanelSectionHeader {
-          text: Commons.I18n.t("network.dnsProvider")
+          text: strings.t("network.dnsProvider")
           foreground: root.bar.foreground
           fontFamily: root.bar.fontFamily
         }
@@ -1807,9 +1823,9 @@ Panel {
             DnsProviderPill {
               required property string modelData
               provider: modelData
-              tooltipText: modelData === "DHCP" ? Commons.I18n.t("network.dnsFromDhcp")
-                : modelData === "Custom" ? Commons.I18n.t("network.setCustomDns")
-                : Commons.I18n.t("network.setDnsTo").arg(modelData)
+              tooltipText: modelData === "DHCP" ? strings.t("network.dnsFromDhcp")
+                : modelData === "Custom" ? strings.t("network.setCustomDns")
+                : strings.t("network.setDnsTo").arg(modelData)
               width: dnsRow.cellWidth
               onClicked: root.setDns(provider)
             }
@@ -1826,7 +1842,7 @@ Panel {
 
       PanelSectionHeader {
         visible: root.wifiStationAvailable && root.scanning
-        text: Commons.I18n.t("network.scanningWifi")
+        text: strings.t("network.scanningWifi")
         foreground: root.bar.foreground
         fontFamily: root.bar.fontFamily
       }
@@ -1940,7 +1956,7 @@ Panel {
     required property string provider
     required property int index
 
-    text: provider === "Custom" ? Commons.I18n.t("network.dnsCustom") : provider
+    text: provider === "Custom" ? strings.t("network.dnsCustom") : provider
     fontSize: Style.font.bodySmall
     foreground: root.bar.foreground
     fontFamily: root.bar.fontFamily
@@ -2014,12 +2030,12 @@ Panel {
     readonly property string statusText: {
       if (!net) return ""
       if (isPasswordOpen) return ""
-      if (isBusy && root.actionKind === "connect") return Commons.I18n.t("network.connecting")
-      if (isBusy && root.actionKind === "disconnect") return Commons.I18n.t("network.disconnecting")
-      if (isBusy && root.actionKind === "forget") return Commons.I18n.t("network.forgetting")
-      if (isFailed) return root.failureReason || Commons.I18n.t("network.failed")
-      if (isConnected && root.kind === "wifi" && root.hasCaptivePortal) return Commons.I18n.t("network.signInRequired")
-      if (isConnected) return Commons.I18n.t("network.connected")
+      if (isBusy && root.actionKind === "connect") return strings.t("network.connecting")
+      if (isBusy && root.actionKind === "disconnect") return strings.t("network.disconnecting")
+      if (isBusy && root.actionKind === "forget") return strings.t("network.forgetting")
+      if (isFailed) return root.failureReason || strings.t("network.failed")
+      if (isConnected && root.kind === "wifi" && root.hasCaptivePortal) return strings.t("network.signInRequired")
+      if (isConnected) return strings.t("network.connected")
       return ""
     }
 
@@ -2144,7 +2160,7 @@ Panel {
 
         PanelToolTip {
           visible: rightMouse.containsMouse || row.forgetFocused
-          text: Commons.I18n.t("network.forgetNetwork")
+          text: strings.t("network.forgetNetwork")
           fontFamily: root.bar.fontFamily
         }
       }
@@ -2160,7 +2176,7 @@ Panel {
 
         Text {
           textFormat: Text.PlainText
-          text: row.net ? (row.net.ssid || Commons.I18n.t("network.hidden")) : ""
+          text: row.net ? (row.net.ssid || strings.t("network.hidden")) : ""
           color: root.bar.foreground
           font.family: root.bar.fontFamily
           font.pixelSize: Style.font.body
@@ -2230,7 +2246,7 @@ Panel {
         anchors.right: pwActions.left
         anchors.top: parent.top
         anchors.rightMargin: Style.space(6)
-        placeholderText: Commons.I18n.t("network.identity")
+        placeholderText: strings.t("network.identity")
         font.family: Style.font.family
         font.pixelSize: Style.font.body
         foreground: root.bar.foreground
@@ -2257,7 +2273,7 @@ Panel {
         anchors.rightMargin: Style.space(6)
         password: true
         revealed: passwordPanel.revealed
-        placeholderText: Commons.I18n.t("network.passphrase")
+        placeholderText: strings.t("network.passphrase")
         font.family: Style.font.family
         font.pixelSize: Style.font.body
         foreground: root.bar.foreground
@@ -2290,7 +2306,7 @@ Panel {
           anchors.fill: parent
           horizontalAlignment: Text.AlignHCenter
           verticalAlignment: Text.AlignVCenter
-          text: row.isFailed ? Commons.I18n.t("network.wrongPassword") : Commons.I18n.t("network.connecting")
+          text: row.isFailed ? strings.t("network.wrongPassword") : strings.t("network.connecting")
           color: row.isFailed ? root.bar.urgent : root.bar.foreground
           font.family: root.bar.fontFamily
           font.pixelSize: Style.font.bodySmall
@@ -2307,7 +2323,7 @@ Panel {
 
         PanelActionButton {
           iconText: passwordPanel.revealed ? "󰈉" : "󰈈"
-          tooltipText: passwordPanel.revealed ? Commons.I18n.t("network.hidePassword") : Commons.I18n.t("network.showPassword")
+          tooltipText: passwordPanel.revealed ? strings.t("network.hidePassword") : strings.t("network.showPassword")
           foreground: root.bar.foreground
           fontFamily: root.bar.fontFamily
           onClicked: passwordPanel.revealed = !passwordPanel.revealed
@@ -2316,7 +2332,7 @@ Panel {
         PanelActionButton {
           enabled: row.net && pwField.text.length > 0 && (!row.isEnterprise || idField.text.length > 0)
           iconText: "󰄬"
-          tooltipText: Commons.I18n.t("network.connect")
+          tooltipText: strings.t("network.connect")
           foreground: root.bar.foreground
           fontFamily: root.bar.fontFamily
           onClicked: row.submitCredentials()
@@ -2325,7 +2341,7 @@ Panel {
         PanelActionButton {
           iconText: "✕"
           fontSize: Style.font.bodySmall
-          tooltipText: Commons.I18n.t("common.cancel")
+          tooltipText: strings.t("common.cancel")
           foreground: root.bar.foreground
           fontFamily: root.bar.fontFamily
           onClicked: root.cancelPasswordPrompt()
@@ -2337,7 +2353,8 @@ Panel {
 
   component DetailValue: InfoValue {
     property bool copyable: false
-    property string tooltipText: Commons.I18n.t("network.copyToClipboard")
+    property string tooltipText: strings.t("network.copyToClipboard")
+    property string hoverText: ""
 
     Layout.fillWidth: true
     horizontalAlignment: Text.AlignRight
@@ -2346,14 +2363,14 @@ Panel {
       id: valueMouse
       anchors.fill: parent
       enabled: copyable && parent.text !== ""
-      hoverEnabled: enabled
+      hoverEnabled: enabled || hoverText !== ""
       cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-      onClicked: root.copyToClipboard(parent.text)
+      onClicked: if (enabled) root.copyToClipboard(parent.text)
     }
 
     PanelToolTip {
-      visible: valueMouse.enabled && valueMouse.containsMouse
-      text: tooltipText
+      visible: valueMouse.containsMouse && (hoverText !== "" || valueMouse.enabled)
+      text: hoverText !== "" ? hoverText : tooltipText
       fontFamily: root.bar.fontFamily
     }
   }
