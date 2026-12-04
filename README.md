@@ -1,23 +1,23 @@
 # Network Plus
 
-A network bar plugin for Omarchy, with connection status, Wi-Fi management, connection details, and speed test history.
+A network bar plugin for Omarchy, with connection status, Wi-Fi management, per-interface details, and speed test reports.
 
 ![Preview](preview.png)
 
 ## Features
 
-- Connection status (Wi-Fi/Ethernet/disconnected)
-- Wi-Fi network list and management
-- Connection details:
-  - IP displayed as `address/prefix` (e.g., `192.168.0.18/24`)
-  - Netmask in `x.x.x.x` format on IP hover
-  - Gateway
-  - Interface name
-  - MAC address
-  - Upload/download rates, transferred data, ping, and packet loss
-- Speed test (download/upload) with measurement history (timestamp, speeds, server host/IP, connection)
-- Wi-Fi band selection and DNS provider
-- Internationalization support (`i18n/en.json`, `i18n/pt-BR.json`)
+- **Connection status**: Wi-Fi, Ethernet, VPN/Tailscale, or disconnected, with upload/download rates in the bar.
+- **Wi-Fi management**: scan/connect/disconnect, hidden SSID support, hide/unhide networks (collapsed hidden section), band selection, and captive portal helper.
+- **Interface tabs**: view details by interface (Wi-Fi/Ethernet/VPN/Tailscale), with irrelevant interfaces filtered out.
+- **Connection details**: IP as `address/prefix`, netmask on hover, gateway, interface, MAC, transfer counters, ping, and packet loss.
+- **Speed test reports**: download/upload test via `omarchy-network-speedtest`, with history and detail view including:
+  - Local/public IP, server, connection/interface
+  - Provider and ASN separated, with associated ASN IPv4 prefixes (best-effort)
+  - Ping, packet loss, duration, peak/avg, sample charts
+  - Wi-Fi signal, standard/band, link speed vs obtained speed
+  - Copyable report items, individual report deletion, and clear history
+- **DNS provider**: switch DNS provider from the panel.
+- **Internationalization**: `i18n/en.json`, `i18n/pt-BR.json`.
 
 ## Requirements
 
@@ -63,6 +63,7 @@ rm -rf ~/.config/omarchy/plugins/fbnmtz.network-plus
 
 - `manifest.json` — plugin metadata
 - `Panel.qml` — bar widget/panel
+- `NetworkSpeedTestOverlay.qml` — speed test overlay, history, and report detail view
 - `Model.js` — data logic and formatting
 - `i18n/` — translation catalogs
 - `preview.png` — widget preview
