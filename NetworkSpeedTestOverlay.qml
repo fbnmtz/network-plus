@@ -41,9 +41,14 @@ PanelWindow {
   property string pingLabel: "Ping"
   property string packetLossLabel: "Loss"
   property string publicIpLabel: "Public IP"
+  property string localIpLabel: "Local IP"
+  property string providerLabel: "Provider"
+  property string asnLabel: "ASN"
+  property string asnPrefixesLabel: "IPv4 prefixes"
   property string serverLabel: "Server"
   property string backText: "Back"
   property string copyHint: "Click to copy"
+  property string deleteText: "Delete"
   property string downloadLabel: "Download"
   property string uploadLabel: "Upload"
   property string peakLabel: "Peak"
@@ -59,6 +64,7 @@ PanelWindow {
   signal closeRequested()
   signal runAgainRequested()
   signal clearHistoryRequested()
+  signal deleteHistoryRequested(string timestamp)
 
   readonly property bool failed: error !== ""
 
@@ -161,7 +167,7 @@ PanelWindow {
           text: root.title.toUpperCase()
           color: root.onScrimDim
           font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
+          font.pixelSize: Style.font.subtitle
           font.bold: true
           font.letterSpacing: 2
           Layout.fillWidth: true
@@ -294,7 +300,10 @@ PanelWindow {
               required property var modelData
               required property int index
               width: ListView.view.width
-              implicitHeight: cardContent.implicitHeight + Style.space(20)
+              readonly property real fillHeight: ListView.view.count > 0 && ListView.view.count <= 2
+                ? Math.floor((Style.space(480) - ListView.view.spacing * (ListView.view.count - 1)) / ListView.view.count)
+                : 0
+              implicitHeight: Math.max(cardContent.implicitHeight + Style.space(48), Math.max(Style.space(220), fillHeight))
               radius: Style.cornerRadius
               color: cardMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(1, 1, 1, index === 0 ? 0.08 : 0.04)
               border.width: 1
@@ -313,8 +322,8 @@ PanelWindow {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                anchors.margins: Style.space(10)
-                spacing: Style.space(8)
+                anchors.margins: Style.space(18)
+                spacing: Style.space(12)
 
                 RowLayout {
                   width: parent.width
@@ -347,6 +356,37 @@ PanelWindow {
                     font.pixelSize: Style.font.bodySmall
                     font.bold: true
                   }
+
+                  Rectangle {
+                    implicitWidth: Style.space(24)
+                    implicitHeight: Style.space(24)
+                    radius: Style.space(6)
+                    color: deleteMouse.containsMouse ? Qt.rgba(1, 0.35, 0.35, 0.18) : "transparent"
+
+                    Text {
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: "󰆴"
+                      color: deleteMouse.containsMouse ? "#ff8080" : root.onScrimDim
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.bodySmall
+                    }
+
+                    MouseArea {
+                      id: deleteMouse
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: function(mouse) {
+                        mouse.accepted = true
+                        var ts = modelData.timestamp || ""
+                        if (root.detailItem && String(root.detailItem.timestamp || "") === String(ts)) root.detailItem = null
+                        root.deleteHistoryRequested(ts)
+                      }
+                    }
+
+                    PanelToolTip { visible: deleteMouse.containsMouse; text: root.deleteText; fontFamily: root.fontFamily }
+                  }
                 }
 
                 Flow {
@@ -359,7 +399,10 @@ PanelWindow {
                       if (modelData.ping) items.push({ icon: "󱎫", label: root.pingLabel, value: modelData.ping })
                       if (modelData.packetLoss) items.push({ icon: "󰀦", label: root.packetLossLabel, value: modelData.packetLoss })
                       if (modelData.publicIp) items.push({ icon: "󰩟", label: root.publicIpLabel, value: modelData.publicIp })
-                      if (modelData.provider) items.push({ icon: "󰒢", label: "", value: modelData.provider + (modelData.asn ? " (" + modelData.asn + ")" : "") })
+                      if (modelData.localIp) items.push({ icon: "󰌗", label: root.localIpLabel, value: modelData.localIp })
+                      if (modelData.provider) items.push({ icon: "󰒢", label: root.providerLabel, value: modelData.provider })
+                      if (modelData.asn) items.push({ icon: "󰖟", label: root.asnLabel, value: modelData.asn })
+                      if (modelData.asnPrefixes) items.push({ icon: "󰩠", label: root.asnPrefixesLabel, value: modelData.asnPrefixes })
                       if (modelData.city || modelData.country) items.push({ icon: "󰍎", label: "", value: [modelData.city, modelData.country].filter(function(x){ return !!x }).join(", ") })
                       if (modelData.wifiStandard || modelData.wifiBand) items.push({ icon: "󰖩", label: "", value: [modelData.wifiStandard, modelData.wifiBand].filter(function(x){ return !!x }).join(" · ") })
                       if (modelData.linkSpeed) items.push({ icon: "󰓅", label: "", value: modelData.linkSpeed })
@@ -406,6 +449,9 @@ PanelWindow {
                           color: root.onScrim
                           font.family: root.fontFamily
                           font.pixelSize: Style.font.caption
+                          width: Math.min(implicitWidth, Style.space(220))
+                          elide: Text.ElideRight
+                          maximumLineCount: 1
                         }
                       }
                     }
@@ -491,7 +537,10 @@ PanelWindow {
                       if (d.ping) items.push({ icon: "󱎫", label: root.pingLabel, value: d.ping })
                       if (d.packetLoss) items.push({ icon: "󰀦", label: root.packetLossLabel, value: d.packetLoss })
                       if (d.publicIp) items.push({ icon: "󰩟", label: root.publicIpLabel, value: d.publicIp })
-                      if (d.provider) items.push({ icon: "󰒢", label: "", value: d.provider + (d.asn ? " (" + d.asn + ")" : "") })
+                      if (d.localIp) items.push({ icon: "󰌗", label: root.localIpLabel, value: d.localIp })
+                      if (d.provider) items.push({ icon: "󰒢", label: root.providerLabel, value: d.provider })
+                      if (d.asn) items.push({ icon: "󰖟", label: root.asnLabel, value: d.asn })
+                      if (d.asnPrefixes) items.push({ icon: "󰩠", label: root.asnPrefixesLabel, value: d.asnPrefixes })
                       if (d.city || d.country) items.push({ icon: "󰍎", label: "", value: [d.city, d.country].filter(function(x){ return !!x }).join(", ") })
                       if (d.server) items.push({ icon: "󰒍", label: root.serverLabel, value: d.server })
                       if (d.connection) items.push({ icon: "󰌘", label: "", value: d.connection })
@@ -518,7 +567,7 @@ PanelWindow {
                         spacing: Style.space(4)
                         Text { textFormat: Text.PlainText; visible: !!(modelData.icon); text: modelData.icon || ""; color: root.onScrimDim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
                         Text { textFormat: Text.PlainText; visible: !!modelData.label; text: modelData.label; color: root.onScrimDim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
-                        Text { textFormat: Text.PlainText; text: modelData.value || ""; color: root.onScrim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
+                        Text { textFormat: Text.PlainText; text: modelData.value || ""; color: root.onScrim; font.family: root.fontFamily; font.pixelSize: Style.font.caption; width: Math.min(implicitWidth, Style.space(260)); elide: Text.ElideRight; maximumLineCount: 1 }
                       }
 
                       MouseArea {

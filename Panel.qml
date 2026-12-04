@@ -87,6 +87,7 @@ Panel {
   property string speedTestPublicIp: ""
   property string speedTestProvider: ""
   property string speedTestAsn: ""
+  property string speedTestAsnPrefixes: ""
   property string speedTestCity: ""
   property string speedTestCountry: ""
   property string speedTestWifiStandard: ""
@@ -1134,8 +1135,10 @@ Panel {
       serverHost: speedTestServerHost || "speed.omarchy.org",
       serverIp: speedTestServerIp || "",
       publicIp: speedTestPublicIp || "",
+      localIp: info.ip || "",
       provider: speedTestProvider || "",
       asn: speedTestAsn || "",
+      asnPrefixes: speedTestAsnPrefixes || "",
       city: speedTestCity || "",
       country: speedTestCountry || "",
       pingMs: hasInternetPing ? internetPingLatency : -1,
@@ -1180,6 +1183,7 @@ Panel {
       var upAvg = parseFloat(record.uploadAvgMbps)
       var duration = parseInt(record.durationSec, 10)
       return {
+        timestamp: record.timestamp || "",
         time: formatSpeedTestTime(record.timestamp),
         download: formatSpeedTestMbps(record.downloadMbps),
         upload: formatSpeedTestMbps(record.uploadMbps),
@@ -1188,6 +1192,7 @@ Panel {
         ping: hasPing ? Commons.I18n.formatNumber(ping, 0) + " ms" : "",
         packetLoss: hasLoss ? Commons.I18n.formatNumber(loss, 0) + "%" : "",
         publicIp: record.publicIp || "",
+        localIp: record.localIp || "",
         server: record.serverIp || record.serverHost || "",
         connection: record.connection || "",
         interfaceName: record.interface || "",
@@ -1207,7 +1212,8 @@ Panel {
         country: record.country || "",
         wifiStandard: record.wifiStandard || "",
         wifiBand: record.wifiBand || "",
-        linkSpeed: record.linkSpeed || ""
+        linkSpeed: record.linkSpeed || "",
+        asnPrefixes: record.asnPrefixes || ""
       }
     })
   }
@@ -1226,6 +1232,12 @@ Panel {
     var dir = speedTestHistoryPath.substring(0, speedTestHistoryPath.lastIndexOf("/"))
     speedTestSaveProc.command = ["bash", "-c", "mkdir -p \"$1\" && printf '%s\\n' \"$2\" > \"$3\"", "bash", dir, JSON.stringify(speedTestHistory || []), speedTestHistoryPath]
     speedTestSaveProc.running = true
+  }
+
+  function removeSpeedTestRecord(timestamp) {
+    var ts = String(timestamp || "")
+    speedTestHistory = (speedTestHistory || []).filter(function(r) { return String(r.timestamp || "") !== ts })
+    saveSpeedTestHistory()
   }
 
   function resolveSpeedTestServerIp() {
@@ -1247,6 +1259,17 @@ Panel {
     speedTestWifiInfoProc.command = ["bash", "-c", "iface=\"$1\"; out=$(iw dev \"$iface\" link 2>/dev/null); tx=$(printf '%s\\n' \"$out\" | awk -F': ' '/tx bitrate/{print $2; exit}'); freq=$(printf '%s\\n' \"$out\" | awk -F': ' '/freq/{print $2; exit}'); std=\"\"; case \"$tx\" in *EHT-MCS*) std='Wi-Fi 7' ;; *HE-MCS*) std='Wi-Fi 6' ;; *VHT-MCS*) std='Wi-Fi 5' ;; *MCS*) std='Wi-Fi 4' ;; esac; band=\"\"; case \"$freq\" in 2*) band='2.4 GHz' ;; 5*) band='5 GHz' ;; 6*) band='6 GHz' ;; esac; printf '%s\\n' \"$std\"; printf '%s\\n' \"$band\"; printf '%s\\n' \"$tx\"", "bash", iface]
     speedTestWifiInfoProc.running = false
     speedTestWifiInfoProc.running = true
+  }
+
+  function resolveSpeedTestAsnPrefixes(asnNumber) {
+    var asn = String(asnNumber || "").replace(/^AS/i, "").trim()
+    if (!asn) {
+      speedTestAsnPrefixes = ""
+      return
+    }
+    speedTestAsnPrefixesProc.command = ["bash", "-c", "asn=\"$1\"; curl -4 -fsS --max-time 5 \"https://api.bgpview.io/asn/$asn/prefixes\" 2>/dev/null | python3 -c 'import json,sys\ntry:\n d=json.load(sys.stdin)\n p=d.get(\"data\",{}).get(\"ipv4_prefixes\",[])\n out=[x.get(\"prefix\",\"\") for x in p if x.get(\"prefix\")]\n print(\", \".join(out[:12]))\nexcept Exception:\n pass' || true", "bash", asn]
+    speedTestAsnPrefixesProc.running = false
+    speedTestAsnPrefixesProc.running = true
   }
 
   function dnsCommand(provider) {
@@ -2238,6 +2261,14 @@ Panel {
                 font.family: root.bar.fontFamily
                 font.pixelSize: Style.font.bodySmall
               }
+
+              PanelActionButton {
+                iconText: "󰆴"
+                tooltipText: strings.t("network.speedTestDelete")
+                foreground: root.bar.foreground
+                fontFamily: root.bar.fontFamily
+                onClicked: root.removeSpeedTestRecord(modelData.timestamp)
+              }
             }
 
             Text {
@@ -3048,9 +3079,14 @@ Panel {
     pingLabel: strings.t("network.ping")
     packetLossLabel: strings.t("network.packetLoss")
     publicIpLabel: strings.t("network.speedTestPublicIp")
+    localIpLabel: strings.t("network.speedTestLocalIp")
+    providerLabel: strings.t("network.speedTestProvider")
+    asnLabel: strings.t("network.speedTestAsn")
+    asnPrefixesLabel: strings.t("network.speedTestAsnPrefixes")
     serverLabel: strings.t("network.speedTestServer")
     backText: strings.t("network.speedTestBack")
     copyHint: strings.t("network.clickToCopy")
+    deleteText: strings.t("network.speedTestDelete")
     downloadLabel: strings.t("speedtest.download")
     uploadLabel: strings.t("speedtest.upload")
     peakLabel: strings.t("network.speedTestPeak")
@@ -3060,6 +3096,7 @@ Panel {
     historyItems: root.speedTestOverlayHistory()
     onCloseRequested: root.closeSpeedTest()
     onRunAgainRequested: root.runSpeedTest()
+    onDeleteHistoryRequested: function(timestamp) { root.removeSpeedTestRecord(timestamp) }
     onClearHistoryRequested: {
       root.speedTestHistory = []
       root.saveSpeedTestHistory()
@@ -3133,16 +3170,30 @@ Panel {
           if (obj.org) {
             var org = String(obj.org)
             root.speedTestProvider = org
+            root.speedTestAsn = ""
+            root.speedTestAsnPrefixes = ""
             var m = /^AS(\d+)\s*(.*)$/.exec(org)
             if (m) {
               root.speedTestAsn = "AS" + m[1]
               if (m[2]) root.speedTestProvider = m[2]
+              root.resolveSpeedTestAsnPrefixes(m[1])
             }
           }
           return
         } catch (e) {}
         var ip = raw.split(/\s+/)[0] || ""
         if (ip && ip.indexOf(".") !== -1) root.speedTestPublicIp = ip
+      }
+    }
+  }
+
+  Process {
+    id: speedTestAsnPrefixesProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var prefixes = String(text || "").trim().replace(/\s+/g, " ")
+        if (prefixes) root.speedTestAsnPrefixes = prefixes
       }
     }
   }
