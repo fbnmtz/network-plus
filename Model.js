@@ -415,8 +415,12 @@ function wifiSectionTitle(wifiNetworks, index, tr) {
   var net = networks[index]
   if (!net) return ""
 
+  if (net.hidden) {
+    if (index === 0 || !networks[index - 1] || !networks[index - 1].hidden) return t("network.hiddenNetworks", "HIDDEN NETWORKS")
+    return ""
+  }
   if (net.known && index === 0) return t("network.knownNetworks", "KNOWN NETWORKS")
-  if (!net.known && (index === 0 || (networks[index - 1] && networks[index - 1].known))) return t("network.otherNetworks", "OTHER NETWORKS")
+  if (!net.known && (index === 0 || (networks[index - 1] && networks[index - 1].known) || (networks[index - 1] && networks[index - 1].hidden))) return t("network.otherNetworks", "OTHER NETWORKS")
   return ""
 }
 

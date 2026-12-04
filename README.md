@@ -1,6 +1,6 @@
 # Network Plus
 
-A network bar plugin for Omarchy, with connection status, Wi-Fi management, and network details.
+A network bar plugin for Omarchy, with connection status, Wi-Fi management, connection details, and speed test history.
 
 ![Preview](preview.png)
 
@@ -15,13 +15,14 @@ A network bar plugin for Omarchy, with connection status, Wi-Fi management, and 
   - Interface name
   - MAC address
   - Upload/download rates, transferred data, ping, and packet loss
+- Speed test (download/upload) with measurement history (timestamp, speeds, server host/IP, connection)
 - Wi-Fi band selection and DNS provider
 - Internationalization support (`i18n/en.json`, `i18n/pt-BR.json`)
 
 ## Requirements
 
 - Omarchy 4.5 / 4.6+ with `omarchy-shell`
-- Omarchy network commands available on the system (`omarchy-network-status`, `omarchy-network-wifi`, `omarchy-network-band`, `omarchy-network-captive-portal`)
+- Omarchy network commands available on the system (`omarchy-network-status`, `omarchy-network-wifi`, `omarchy-network-band`, `omarchy-network-captive-portal`, `omarchy-network-speedtest`)
 - `jq`, `ip`, `nmcli`/NetworkManager (already expected in an Omarchy environment)
 
 ## Installation

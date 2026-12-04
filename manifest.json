@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "author": "fbnmtz",
   "license": "MIT",
-  "description": "Network status, Wi-Fi management, and connection details",
+  "description": "Network status, Wi-Fi management, connection details, and speed test history",
   "kinds": [
     "bar-widget"
   ],
@@ -14,7 +14,7 @@
   },
   "barWidget": {
     "displayName": "Network Plus",
-    "description": "Network status, Wi-Fi management, and connection details",
+    "description": "Network status, Wi-Fi management, connection details, and speed test history",
     "category": "Network",
     "allowMultiple": false
   },

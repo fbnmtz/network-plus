@@ -33,6 +33,9 @@ Panel {
 
   // Live connection details from `ip` / /sys / iw.
   property var info: ({})  // { iface, type, ip, prefix, gateway, mac, speed, duplex, ssid, signal, freq, bitrate, rx_bytes, tx_bytes, router_ping_ms, internet_ping_ms }
+  property var selectedInterfaceInfo: ({})
+  readonly property var displayInfo: (selectedInterface && selectedInterface !== (info.iface || "") && selectedInterfaceInfo.iface === selectedInterface) ? selectedInterfaceInfo : info
+  readonly property bool viewingActiveInterface: !selectedInterface || selectedInterface === (info.iface || "")
 
   // Throughput tracking. Rates are computed as deltas between successive
   // `omarchy-network-status --verbose` samples (~1.5s apart via detailsPoll).
@@ -68,8 +71,71 @@ Panel {
     strings.t("network.phrase7")
   ]
   readonly property string connectionPhrase: connectionPhrases[connectionPhraseIndex % connectionPhrases.length]
+
+  // Speed test state and history.
+  property bool speedTestRunning: false
+  property bool speedTestExpectedStop: false
+  property bool speedTestPendingRun: false
+  property string speedTestPhase: ""        // "down" | "up" | ""
+  property string speedTestStderr: ""
+  property string speedTestDownloadMbps: ""
+  property string speedTestUploadMbps: ""
+  property string speedTestError: ""
+  property string speedTestConnection: ""
+  property string speedTestServerHost: "speed.omarchy.org"
+  property string speedTestServerIp: ""
+  property string speedTestPublicIp: ""
+  property string speedTestProvider: ""
+  property string speedTestAsn: ""
+  property string speedTestCity: ""
+  property string speedTestCountry: ""
+  property string speedTestWifiStandard: ""
+  property string speedTestWifiBand: ""
+  property string speedTestLinkSpeed: ""
+  property bool speedTestOverlayOpen: false
+  property var speedTestHistory: []
+  property bool speedTestHistoryExpanded: false
+  property var speedTestDownloadSamples: []
+  property var speedTestUploadSamples: []
+  property double speedTestStartedAt: 0
+  readonly property int speedTestHistoryLimit: 20
+  readonly property string speedTestHistoryPath: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/omarchy/network-plus-speedtest.json"
+  readonly property real speedTestDownloadValue: toSpeedTestMbps(speedTestDownloadMbps)
+  readonly property real speedTestUploadValue: toSpeedTestMbps(speedTestUploadMbps)
+  readonly property string speedTestLastResult: speedTestHistory.length > 0 ? formatSpeedTestRecord(speedTestHistory[0]) : ""
+
+  function toSpeedTestMbps(raw) {
+    var value = parseFloat(raw)
+    return isFinite(value) && value > 0 ? value : 0
+  }
+
   readonly property bool networkManagerAvailable: Networking.backend === NetworkBackendType.NetworkManager
   readonly property var networkDevices: Networking.devices ? Networking.devices.values : []
+  property var extraInterfaces: []
+  readonly property var availableInterfaces: {
+    var list = []
+    var seen = {}
+    var devs = networkDevices || []
+    for (var i = 0; i < devs.length; i++) {
+      var d = devs[i]
+      if (!d || !d.name) continue
+      var name = String(d.name)
+      if (name === "lo" || seen[name]) continue
+      if (name.indexOf("p2p-dev-") === 0) continue
+      seen[name] = true
+      list.push({ name: name, type: d.type, connected: !!d.connected })
+    }
+    var extras = extraInterfaces || []
+    for (var j = 0; j < extras.length; j++) {
+      var e = extras[j]
+      if (!e || !e.name || seen[e.name]) continue
+      seen[e.name] = true
+      list.push(e)
+    }
+    return list
+  }
+  readonly property string effectiveInterface: selectedInterface || info.iface || ""
+  onSelectedInterfaceChanged: handleSelectedInterfaceChanged()
   readonly property var wifiDevice: findDevice(DeviceType.Wifi)
   readonly property var wifiNetworkObjects: wifiDevice && wifiDevice.networks ? wifiDevice.networks.values : []
   // Bound here rather than in a row, so it also sees networks with no delegate:
@@ -77,6 +143,11 @@ Panel {
   readonly property string wifiStateKey: Model.wifiStateKey(wifiNetworkObjects)
   readonly property var connectedWifiNetwork: findConnectedWifiNetwork()
   property var wifiNetworks: []
+  property var hiddenSsids: []
+  readonly property string hiddenSsidsPath: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/omarchy/network-plus/hidden-ssids.json"
+  property bool hiddenNetworksExpanded: false
+  property int hiddenCount: 0
+  property string selectedInterface: ""
   property bool scanning: false
   property bool wifiStationAvailable: false
   property string dnsProvider: ""
@@ -633,6 +704,7 @@ Panel {
     checkConnectivity()
     if (scanWifi === undefined) scanWifi = false
     if (!detailsProc.running) detailsProc.running = true
+    refreshExtraInterfaces()
     if (!dnsProc.running) {
       dnsProc.command = ["bash", "-c", root.dnsCommand("") + "; omarchy-region"]
       dnsProc.running = true
@@ -653,6 +725,31 @@ Panel {
       }
     }
     syncWifiNetworks()
+  }
+
+  function refreshExtraInterfaces() {
+    if (extraInterfacesProc.running) return
+    extraInterfacesProc.running = true
+  }
+
+  function updateExtraInterfaces(raw) {
+    var lines = String(raw || "").trim().split(/\r?\n/)
+    var list = []
+    for (var i = 0; i < lines.length; i++) {
+      var parts = lines[i].split(":")
+      if (parts.length < 2) continue
+      var name = (parts[0] || "").trim()
+      var type = (parts[1] || "").trim().toLowerCase()
+      var state = (parts[2] || "").trim().toLowerCase()
+      if (!name || name === "lo") continue
+      if (name.indexOf("p2p-dev-") === 0 || type.indexOf("wifi-p2p") !== -1) continue
+      var dtype = DeviceType.Ethernet
+      if (type.indexOf("wifi") !== -1 || type.indexOf("wireless") !== -1) dtype = DeviceType.Wifi
+      else if (type.indexOf("ethernet") !== -1) dtype = DeviceType.Ethernet
+      else dtype = DeviceType.Unknown
+      list.push({ name: name, type: dtype, connected: state === "connected" || state === "100" })
+    }
+    extraInterfaces = list
   }
 
   function formatHeaderSpeed(mbps) {
@@ -680,6 +777,45 @@ Panel {
     info = next
     updateThroughput(next)
     updatePingLatency(next)
+    if (selectedInterface && selectedInterface !== (next.iface || "")) fetchSelectedInterfaceInfo()
+  }
+
+  function handleSelectedInterfaceChanged() {
+    if (!selectedInterface || selectedInterface === (info.iface || "")) {
+      selectedInterfaceInfo = {}
+      return
+    }
+    fetchSelectedInterfaceInfo()
+  }
+
+  function fetchSelectedInterfaceInfo() {
+    if (!selectedInterface || selectedInterfaceProc.running) return
+    var iface = selectedInterface
+    var cmd = "iface=\"$1\"; "
+      + "ipaddr=$(ip -j addr show dev \"$iface\" 2>/dev/null | jq -r '.[0].addr_info[]? | select(.family==\"inet\") | \"\\(.local)\\t\\(.prefixlen)\"' | head -n1); "
+      + "iponly=$(printf '%s' \"$ipaddr\" | cut -f1); prefix=$(printf '%s' \"$ipaddr\" | cut -f2); "
+      + "gw=$(ip -j route show dev \"$iface\" default 2>/dev/null | jq -r '.[0].gateway // empty' | head -n1); "
+      + "mac=$(cat /sys/class/net/$iface/address 2>/dev/null || true); "
+      + "type=$(nmcli -t -f DEVICE,TYPE device status 2>/dev/null | awk -F: -v d=\"$iface\" '$1==d{print $2; exit}'); "
+      + "state=$(nmcli -t -f DEVICE,STATE device status 2>/dev/null | awk -F: -v d=\"$iface\" '$1==d{print $2; exit}'); "
+      + "rx=$(cat /sys/class/net/$iface/statistics/rx_bytes 2>/dev/null || true); "
+      + "tx=$(cat /sys/class/net/$iface/statistics/tx_bytes 2>/dev/null || true); "
+      + "printf 'iface\\t%s\\n' \"$iface\"; "
+      + "[ -n \"$iponly\" ] && printf 'ip\\t%s\\n' \"$iponly\"; "
+      + "[ -n \"$prefix\" ] && printf 'prefix\\t%s\\n' \"$prefix\"; "
+      + "[ -n \"$gw\" ] && printf 'gateway\\t%s\\n' \"$gw\"; "
+      + "[ -n \"$mac\" ] && printf 'mac\\t%s\\n' \"$mac\"; "
+      + "[ -n \"$type\" ] && printf 'type\\t%s\\n' \"$type\"; "
+      + "[ -n \"$state\" ] && printf 'state\\t%s\\n' \"$state\"; "
+      + "[ -n \"$rx\" ] && printf 'rx_bytes\\t%s\\n' \"$rx\"; "
+      + "[ -n \"$tx\" ] && printf 'tx_bytes\\t%s\\n' \"$tx\""
+    selectedInterfaceProc.command = ["bash", "-c", cmd, "bash", iface]
+    selectedInterfaceProc.running = false
+    selectedInterfaceProc.running = true
+  }
+
+  function updateSelectedInterfaceDetails(raw) {
+    selectedInterfaceInfo = Model.parseKeyValue(raw)
   }
 
   function updateThroughput(next) {
@@ -754,6 +890,37 @@ Panel {
     return null
   }
 
+  function isSsidHidden(ssid) {
+    var name = String(ssid || "")
+    if (!name) return false
+    return (hiddenSsids || []).indexOf(name) !== -1
+  }
+
+  function hideSsid(ssid) {
+    var name = String(ssid || "")
+    if (!name || isSsidHidden(name)) return
+    hiddenSsids = (hiddenSsids || []).concat([name])
+    saveHiddenSsids()
+    rebuildWifiRows()
+  }
+
+  function unhideSsid(ssid) {
+    var name = String(ssid || "")
+    hiddenSsids = (hiddenSsids || []).filter(function(s) { return s !== name })
+    saveHiddenSsids()
+    rebuildWifiRows()
+  }
+
+  function saveHiddenSsids() {
+    var dir = hiddenSsidsPath.substring(0, hiddenSsidsPath.lastIndexOf("/"))
+    hiddenSsidsSaveProc.command = ["bash", "-c", "mkdir -p \"$1\" && printf '%s\\n' \"$2\" > \"$3\"", "bash", dir, JSON.stringify(hiddenSsids || []), hiddenSsidsPath]
+    hiddenSsidsSaveProc.running = true
+  }
+
+  function loadHiddenSsids() {
+    hiddenSsidsFile.reload()
+  }
+
   function syncWifiNetworks() {
     rebuildWifiRows()
     wifiStationAvailable = !!wifiDevice
@@ -761,7 +928,8 @@ Panel {
   }
 
   function rebuildWifiRows() {
-    var nets = []
+    var visible = []
+    var hidden = []
     var networks = wifiNetworkObjects || []
 
     for (var i = 0; i < networks.length; i++) {
@@ -769,9 +937,19 @@ Panel {
       if (!network) continue
       checkActionCompletion(network)
       var row = Model.wifiRow(network)
-      if (row) nets.push(row)
+      if (!row) continue
+      if (isSsidHidden(row.ssid)) {
+        row.hidden = true
+        hidden.push(row)
+      } else {
+        row.hidden = false
+        visible.push(row)
+      }
     }
-    nets = Model.sortWifiRows(nets, passwordSsid !== "" ? wifiNetworks : null)
+    visible = Model.sortWifiRows(visible, passwordSsid !== "" ? wifiNetworks : null)
+    hidden = Model.sortWifiRows(hidden, null)
+    hiddenCount = hidden.length
+    var nets = hiddenNetworksExpanded ? visible.concat(hidden) : visible
     // A new model rebuilds every delegate, which takes focus from a passphrase
     // being typed, so identical rows are left in place.
     if (JSON.stringify(nets) === JSON.stringify(wifiNetworks)) return
@@ -781,6 +959,8 @@ Panel {
   }
 
   function wifiSectionTitle(index) {
+    var net = wifiNetworks[index]
+    if (net && net.hidden) return ""
     return Model.wifiSectionTitle(wifiNetworks, index, Commons.I18n.t)
   }
 
@@ -819,17 +999,254 @@ Panel {
     actionProc.running = true
   }
 
-  // The speed test is its own panel plugin (omarchy.speedtest) so a
-  // replacement design can take it over; summon() routes to whichever
-  // implementation is enabled. The payload names the connection when this
-  // panel knows it; the plugin looks it up itself otherwise.
   function summonSpeedTest() {
-    controller.hide()
-    cancelPasswordPrompt()
-    var connection = ""
-    if (info.type === "wifi") connection = info.ssid || "Wi-Fi"
-    else if (info.type === "ethernet") connection = strings.t("network.ethernet")
-    bar.shell.summon("omarchy.speedtest", connection ? JSON.stringify({ connection: connection }) : "{}")
+    speedTestConnection = currentConnectionName()
+    if (!speedTestRunning && speedTestHistory.length > 0 && !speedTestDownloadMbps && !speedTestUploadMbps) {
+      var last = speedTestHistory[0]
+      speedTestDownloadMbps = String(last.downloadMbps || "")
+      speedTestUploadMbps = String(last.uploadMbps || "")
+    }
+    speedTestOverlayOpen = true
+    resolveSpeedTestServerIp()
+    resolveSpeedTestPublicIp()
+    resolveSpeedTestWifiInfo()
+  }
+
+  function currentConnectionName() {
+    if (info.type === "wifi") return info.ssid || "Wi-Fi"
+    if (info.type === "ethernet") return strings.t("network.ethernet")
+    return info.iface || ""
+  }
+
+  function closeSpeedTest() {
+    speedTestOverlayOpen = false
+    speedTestPendingRun = false
+    speedTestPhaseTimer.stop()
+    speedTestPhase = ""
+    speedTestRunning = false
+    if (speedTestProc.running) {
+      speedTestExpectedStop = true
+      speedTestProc.running = false
+    }
+  }
+
+  function updateSpeedTestLine(line) {
+    var value = parseFloat(line)
+    if (!isFinite(value) || value < 0) return
+    var sample = { t: Date.now(), mbps: value }
+    if (speedTestPhase === "down") {
+      speedTestDownloadMbps = String(value)
+      speedTestDownloadSamples = (speedTestDownloadSamples || []).concat([sample])
+    } else if (speedTestPhase === "up") {
+      speedTestUploadMbps = String(value)
+      speedTestUploadSamples = (speedTestUploadSamples || []).concat([sample])
+    }
+  }
+
+  function runSpeedTest() {
+    if (speedTestProc.running) {
+      if (speedTestExpectedStop) speedTestPendingRun = true
+      return
+    }
+    speedTestError = ""
+    speedTestDownloadMbps = ""
+    speedTestUploadMbps = ""
+    speedTestDownloadSamples = []
+    speedTestUploadSamples = []
+    speedTestStartedAt = Date.now()
+    speedTestRunning = true
+    resolveSpeedTestWifiInfo()
+    startSpeedTestPhase("down")
+  }
+
+  function startSpeedTestPhase(nextPhase) {
+    speedTestExpectedStop = false
+    speedTestPhase = nextPhase
+    speedTestStderr = ""
+    speedTestProc.command = ["omarchy-network-speedtest", nextPhase]
+    speedTestProc.running = true
+    speedTestPhaseTimer.restart()
+  }
+
+  function stopSpeedTestPhase() {
+    speedTestPhaseTimer.stop()
+    speedTestError = strings.t("speedtest.failed")
+    speedTestPhase = ""
+    speedTestRunning = false
+    if (speedTestProc.running) {
+      speedTestExpectedStop = true
+      speedTestProc.running = false
+      return
+    }
+    finishSpeedTestPhase()
+  }
+
+  function finishSpeedTestPhase() {
+    if (speedTestPhase === "down") {
+      startSpeedTestPhase("up")
+      return
+    }
+
+    var down = parseFloat(speedTestDownloadMbps)
+    var up = parseFloat(speedTestUploadMbps)
+    var hadResult = isFinite(down) && down >= 0 && isFinite(up) && up >= 0 && !speedTestError
+
+    speedTestPhase = ""
+    speedTestRunning = false
+    speedTestExpectedStop = false
+
+    if (hadResult) recordSpeedTestResult(down, up)
+  }
+
+  function speedTestSamplesToMbps(samples) {
+    return (samples || []).map(function(s) { return Number(s.mbps || 0) }).filter(function(v) { return isFinite(v) && v >= 0 })
+  }
+
+  function speedTestAvg(values) {
+    if (!values || values.length === 0) return -1
+    var sum = 0
+    for (var i = 0; i < values.length; i++) sum += values[i]
+    return sum / values.length
+  }
+
+  function speedTestPeak(values) {
+    if (!values || values.length === 0) return -1
+    var max = values[0]
+    for (var i = 1; i < values.length; i++) if (values[i] > max) max = values[i]
+    return max
+  }
+
+  function recordSpeedTestResult(downloadMbps, uploadMbps) {
+    var downSamples = speedTestSamplesToMbps(speedTestDownloadSamples).slice(-60)
+    var upSamples = speedTestSamplesToMbps(speedTestUploadSamples).slice(-60)
+    var durationSec = speedTestStartedAt > 0 ? Math.max(0, Math.round((Date.now() - speedTestStartedAt) / 1000)) : -1
+    var record = {
+      timestamp: new Date().toISOString(),
+      downloadMbps: downloadMbps,
+      uploadMbps: uploadMbps,
+      downloadSamples: downSamples,
+      uploadSamples: upSamples,
+      downloadPeakMbps: speedTestPeak(downSamples),
+      uploadPeakMbps: speedTestPeak(upSamples),
+      downloadAvgMbps: speedTestAvg(downSamples),
+      uploadAvgMbps: speedTestAvg(upSamples),
+      durationSec: durationSec,
+      serverHost: speedTestServerHost || "speed.omarchy.org",
+      serverIp: speedTestServerIp || "",
+      publicIp: speedTestPublicIp || "",
+      provider: speedTestProvider || "",
+      asn: speedTestAsn || "",
+      city: speedTestCity || "",
+      country: speedTestCountry || "",
+      pingMs: hasInternetPing ? internetPingLatency : -1,
+      packetLoss: hasInternetPing ? internetPingPacketLoss : -1,
+      connection: speedTestConnection || currentConnectionName(),
+      interface: info.iface || "",
+      networkType: info.type || "",
+      wifiSignal: info.signal !== undefined ? info.signal : -1,
+      wifiFreq: info.freq || "",
+      wifiStandard: speedTestWifiStandard || "",
+      wifiBand: speedTestWifiBand || "",
+      linkSpeed: speedTestLinkSpeed || info.speed || ""
+    }
+    var next = [record].concat(speedTestHistory || [])
+    if (next.length > speedTestHistoryLimit) next = next.slice(0, speedTestHistoryLimit)
+    speedTestHistory = next
+    saveSpeedTestHistory()
+  }
+
+  function formatSpeedTestMbps(value) {
+    var n = parseFloat(value)
+    if (!isFinite(n) || n < 0) return "--"
+    return Commons.I18n.formatNumber(n, n >= 100 ? 0 : 1) + " Mbps"
+  }
+
+  function formatSpeedTestRecord(record) {
+    if (!record) return ""
+    return formatSpeedTestMbps(record.downloadMbps) + " ↓ / " + formatSpeedTestMbps(record.uploadMbps) + " ↑"
+  }
+
+  function speedTestOverlayHistory() {
+    return (speedTestHistory || []).map(function(record) {
+      var ping = parseFloat(record.pingMs)
+      var loss = parseFloat(record.packetLoss)
+      var hasPing = isFinite(ping) && ping >= 0
+      var hasLoss = isFinite(loss) && loss >= 0
+      var downSamples = Array.isArray(record.downloadSamples) ? record.downloadSamples : []
+      var upSamples = Array.isArray(record.uploadSamples) ? record.uploadSamples : []
+      var downPeak = parseFloat(record.downloadPeakMbps)
+      var upPeak = parseFloat(record.uploadPeakMbps)
+      var downAvg = parseFloat(record.downloadAvgMbps)
+      var upAvg = parseFloat(record.uploadAvgMbps)
+      var duration = parseInt(record.durationSec, 10)
+      return {
+        time: formatSpeedTestTime(record.timestamp),
+        download: formatSpeedTestMbps(record.downloadMbps),
+        upload: formatSpeedTestMbps(record.uploadMbps),
+        downloadValue: parseFloat(record.downloadMbps) || 0,
+        uploadValue: parseFloat(record.uploadMbps) || 0,
+        ping: hasPing ? Commons.I18n.formatNumber(ping, 0) + " ms" : "",
+        packetLoss: hasLoss ? Commons.I18n.formatNumber(loss, 0) + "%" : "",
+        publicIp: record.publicIp || "",
+        server: record.serverIp || record.serverHost || "",
+        connection: record.connection || "",
+        interfaceName: record.interface || "",
+        networkType: record.networkType || "",
+        wifiSignal: record.wifiSignal !== undefined ? record.wifiSignal : -1,
+        wifiFreq: record.wifiFreq || "",
+        downloadSamples: downSamples,
+        uploadSamples: upSamples,
+        downloadPeak: isFinite(downPeak) && downPeak >= 0 ? formatSpeedTestMbps(downPeak) : "",
+        uploadPeak: isFinite(upPeak) && upPeak >= 0 ? formatSpeedTestMbps(upPeak) : "",
+        downloadAvg: isFinite(downAvg) && downAvg >= 0 ? formatSpeedTestMbps(downAvg) : "",
+        uploadAvg: isFinite(upAvg) && upAvg >= 0 ? formatSpeedTestMbps(upAvg) : "",
+        duration: isFinite(duration) && duration > 0 ? (duration + "s") : "",
+        provider: record.provider || "",
+        asn: record.asn || "",
+        city: record.city || "",
+        country: record.country || "",
+        wifiStandard: record.wifiStandard || "",
+        wifiBand: record.wifiBand || "",
+        linkSpeed: record.linkSpeed || ""
+      }
+    })
+  }
+
+  function formatSpeedTestTime(iso) {
+    var d = new Date(iso)
+    if (isNaN(d.getTime())) return ""
+    return d.toLocaleString(Qt.locale(Commons.I18n.formatLocale), "yyyy-MM-dd HH:mm")
+  }
+
+  function loadSpeedTestHistory() {
+    speedTestHistoryFile.reload()
+  }
+
+  function saveSpeedTestHistory() {
+    var dir = speedTestHistoryPath.substring(0, speedTestHistoryPath.lastIndexOf("/"))
+    speedTestSaveProc.command = ["bash", "-c", "mkdir -p \"$1\" && printf '%s\\n' \"$2\" > \"$3\"", "bash", dir, JSON.stringify(speedTestHistory || []), speedTestHistoryPath]
+    speedTestSaveProc.running = true
+  }
+
+  function resolveSpeedTestServerIp() {
+    speedTestIpProc.running = false
+    speedTestIpProc.running = true
+  }
+
+  function resolveSpeedTestPublicIp() {
+    speedTestPublicIpProc.running = false
+    speedTestPublicIpProc.running = true
+  }
+
+  function resolveSpeedTestWifiInfo() {
+    speedTestWifiStandard = ""
+    speedTestWifiBand = ""
+    speedTestLinkSpeed = ""
+    var iface = info.iface || ""
+    if (!iface || info.type !== "wifi") return
+    speedTestWifiInfoProc.command = ["bash", "-c", "iface=\"$1\"; out=$(iw dev \"$iface\" link 2>/dev/null); tx=$(printf '%s\\n' \"$out\" | awk -F': ' '/tx bitrate/{print $2; exit}'); freq=$(printf '%s\\n' \"$out\" | awk -F': ' '/freq/{print $2; exit}'); std=\"\"; case \"$tx\" in *EHT-MCS*) std='Wi-Fi 7' ;; *HE-MCS*) std='Wi-Fi 6' ;; *VHT-MCS*) std='Wi-Fi 5' ;; *MCS*) std='Wi-Fi 4' ;; esac; band=\"\"; case \"$freq\" in 2*) band='2.4 GHz' ;; 5*) band='5 GHz' ;; 6*) band='6 GHz' ;; esac; printf '%s\\n' \"$std\"; printf '%s\\n' \"$band\"; printf '%s\\n' \"$tx\"", "bash", iface]
+    speedTestWifiInfoProc.running = false
+    speedTestWifiInfoProc.running = true
   }
 
   function dnsCommand(provider) {
@@ -1093,7 +1510,11 @@ Panel {
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
-  Component.onCompleted: refresh()
+  Component.onCompleted: {
+    refresh()
+    loadSpeedTestHistory()
+    loadHiddenSsids()
+  }
 
   // Pulls everything we want about the active route's interface in one shot.
   Process {
@@ -1102,6 +1523,23 @@ Panel {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.updateDetails(text)
+    }
+  }
+
+  Process {
+    id: selectedInterfaceProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.updateSelectedInterfaceDetails(text)
+    }
+  }
+
+  Process {
+    id: extraInterfacesProc
+    command: ["nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device", "status"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.updateExtraInterfaces(text)
     }
   }
 
@@ -1318,7 +1756,7 @@ Panel {
     open: root.opened
     onVisibleChanged: if (!visible && !root.opened) root.releaseScanner()
     focusTarget: panel.loadedContent
-    contentWidth: panel.fittedContentWidth(Style.space(380))
+    contentWidth: panel.fittedContentWidth(Style.space(480))
     contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
 
     // Catches all unhandled keys for keyboard navigation. AfterItem priority
@@ -1573,6 +2011,37 @@ Panel {
 
       }
 
+      Row {
+        visible: root.availableInterfaces.length > 1
+        anchors.horizontalCenter: parent.horizontalCenter
+        spacing: Style.space(6)
+
+        Repeater {
+          model: root.availableInterfaces
+          delegate: Button {
+            required property var modelData
+            readonly property bool selected: root.effectiveInterface === modelData.name
+            readonly property string ifaceName: String(modelData.name || "").toLowerCase()
+            text: modelData.name
+            iconText: {
+              if (ifaceName.indexOf("tailscale") !== -1 || ifaceName.indexOf("ts") === 0) return "󰖂"
+              if (ifaceName.indexOf("tun") !== -1 || ifaceName.indexOf("wg") !== -1 || ifaceName.indexOf("vpn") !== -1) return "󰦝"
+              if (modelData.type === DeviceType.Wifi) return "󰤨"
+              if (modelData.type === DeviceType.Ethernet) return "󰈀"
+              return "󰛳"
+            }
+            bordered: true
+            active: selected
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            fontSize: Style.font.caption
+            horizontalPadding: Style.space(10)
+            verticalPadding: Style.space(4)
+            onClicked: root.selectedInterface = modelData.name
+          }
+        }
+      }
+
       Button {
         id: portalAction
         visible: root.hasCaptivePortal
@@ -1599,7 +2068,7 @@ Panel {
         // Held while connected but before the details poll has answered
         // (just opened, or a switch that has just landed) as well as through
         // a switch, so the grid never drops out for a beat and comes back.
-        visible: !!root.info.iface || root.kind !== "disconnected" || root.switchingNetwork
+        visible: !!root.displayInfo.iface || !!root.info.iface || root.kind !== "disconnected" || root.switchingNetwork
         width: parent.width
         spacing: Style.spacing.labelGap
 
@@ -1615,53 +2084,179 @@ Panel {
           // a sample, and while the internet is out of reach.
           InfoLabel { text: strings.t("network.ping") }
           DetailValue {
-            text: root.formatPingLatency(root.internetPingLatency)
-            color: root.hasInternetPing && root.internetPingPacketLoss > 0 ? root.bar.urgent : root.bar.foreground
+            text: root.viewingActiveInterface ? root.formatPingLatency(root.internetPingLatency) : "--"
+            color: root.viewingActiveInterface && root.hasInternetPing && root.internetPingPacketLoss > 0 ? root.bar.urgent : root.bar.foreground
           }
           InfoLabel { text: strings.t("network.packetLoss") }
           DetailValue {
-            text: root.formatPacketLoss(root.internetPingPacketLoss)
-            color: root.hasInternetPing && root.internetPingPacketLoss > 0 ? root.bar.urgent : root.bar.foreground
+            text: root.viewingActiveInterface ? root.formatPacketLoss(root.internetPingPacketLoss) : "--"
+            color: root.viewingActiveInterface && root.hasInternetPing && root.internetPingPacketLoss > 0 ? root.bar.urgent : root.bar.foreground
           }
 
           InfoLabel { text: strings.t("network.receiving") }
-          DetailValue { text: root.hasTransferStats ? root.formatRate(root.downloadRate) : "--" }
+          DetailValue { text: root.viewingActiveInterface && root.hasTransferStats ? root.formatRate(root.downloadRate) : "--" }
           InfoLabel { text: strings.t("network.sending") }
-          DetailValue { text: root.hasTransferStats ? root.formatRate(root.uploadRate) : "--" }
+          DetailValue { text: root.viewingActiveInterface && root.hasTransferStats ? root.formatRate(root.uploadRate) : "--" }
 
           InfoLabel { text: strings.t("network.downloaded") }
-          DetailValue { text: root.hasTransferStats ? root.formatBytes(parseFloat(root.info.rx_bytes || "0")) : "--" }
+          DetailValue {
+            text: {
+              if (root.viewingActiveInterface && root.hasTransferStats) return root.formatBytes(parseFloat(root.info.rx_bytes || "0"))
+              if (root.displayInfo.rx_bytes !== undefined) return root.formatBytes(parseFloat(root.displayInfo.rx_bytes || "0"))
+              return "--"
+            }
+          }
           InfoLabel { text: strings.t("network.uploaded") }
-          DetailValue { text: root.hasTransferStats ? root.formatBytes(parseFloat(root.info.tx_bytes || "0")) : "--" }
+          DetailValue {
+            text: {
+              if (root.viewingActiveInterface && root.hasTransferStats) return root.formatBytes(parseFloat(root.info.tx_bytes || "0"))
+              if (root.displayInfo.tx_bytes !== undefined) return root.formatBytes(parseFloat(root.displayInfo.tx_bytes || "0"))
+              return "--"
+            }
+          }
 
           InfoLabel { text: strings.t("network.ipAddress") }
           DetailValue {
-            text: root.info.ip ? (root.info.ip + (root.info.prefix ? "/" + root.info.prefix : "")) : "--"
-            copyable: !!root.info.ip
+            text: root.displayInfo.ip ? (root.displayInfo.ip + (root.displayInfo.prefix ? "/" + root.displayInfo.prefix : "")) : "--"
+            copyable: !!root.displayInfo.ip
             tooltipText: strings.t("network.copyIp")
             hoverText: {
-              var mask = Model.prefixToNetmask(root.info.prefix)
-              return (root.info.ip && mask) ? (root.info.ip + " / " + mask) : ""
+              var mask = Model.prefixToNetmask(root.displayInfo.prefix)
+              return (root.displayInfo.ip && mask) ? (root.displayInfo.ip + " / " + mask) : ""
             }
           }
           InfoLabel { text: strings.t("network.gateway") }
           DetailValue {
-            text: root.info.gateway || "--"
-            copyable: !!root.info.gateway
+            text: root.displayInfo.gateway || "--"
+            copyable: !!root.displayInfo.gateway
             tooltipText: strings.t("network.copyGateway")
           }
 
           InfoLabel { text: strings.t("network.interface") }
           DetailValue {
-            text: root.info.iface || "--"
-            copyable: !!root.info.iface
+            text: root.displayInfo.iface || "--"
+            copyable: !!root.displayInfo.iface
             tooltipText: strings.t("network.copyInterface")
           }
           InfoLabel { text: strings.t("network.macAddress") }
           DetailValue {
-            text: root.info.mac || "--"
-            copyable: !!root.info.mac
+            text: root.displayInfo.mac || "--"
+            copyable: !!root.displayInfo.mac
             tooltipText: strings.t("network.copyMac")
+          }
+        }
+      }
+
+      PanelSeparator {
+        visible: root.speedTestHistory.length > 0 || root.speedTestRunning
+        foreground: root.bar.foreground
+      }
+
+      Column {
+        visible: root.speedTestHistory.length > 0 || root.speedTestRunning
+        width: parent.width
+        spacing: Style.space(8)
+
+        Item {
+          width: parent.width
+          implicitHeight: historyHeaderRow.implicitHeight
+
+          RowLayout {
+            id: historyHeaderRow
+            anchors.left: parent.left
+            anchors.right: parent.right
+            spacing: Style.space(8)
+
+            PanelSectionHeader {
+              text: strings.t("network.speedTestHistory") + " (" + root.speedTestHistory.length + ")"
+              foreground: root.bar.foreground
+              fontFamily: root.bar.fontFamily
+              Layout.fillWidth: true
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              text: root.speedTestHistoryExpanded ? "󰅃" : "󰅀"
+              color: root.bar.foreground
+              opacity: 0.7
+              font.family: root.bar.fontFamily
+              font.pixelSize: Style.font.body
+            }
+
+            PanelActionButton {
+              visible: root.speedTestHistoryExpanded && root.speedTestHistory.length > 0 && !root.speedTestRunning
+              iconText: "󰆴"
+              tooltipText: strings.t("network.speedTestClearHistory")
+              foreground: root.bar.foreground
+              fontFamily: root.bar.fontFamily
+              onClicked: {
+                root.speedTestHistory = []
+                root.saveSpeedTestHistory()
+              }
+            }
+          }
+
+          MouseArea {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            z: -1
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.speedTestHistoryExpanded = !root.speedTestHistoryExpanded
+          }
+        }
+
+        Repeater {
+          model: root.speedTestHistoryExpanded ? root.speedTestHistory.slice(0, 5) : []
+
+          delegate: Column {
+            required property var modelData
+            required property int index
+            width: parent ? parent.width : 0
+            spacing: Style.space(2)
+
+            RowLayout {
+              width: parent.width
+              spacing: Style.space(8)
+
+              Text {
+                textFormat: Text.PlainText
+                text: root.formatSpeedTestTime(modelData.timestamp)
+                color: root.bar.foreground
+                opacity: 0.6
+                font.family: root.bar.fontFamily
+                font.pixelSize: Style.font.caption
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+              }
+
+              Text {
+                textFormat: Text.PlainText
+                text: root.formatSpeedTestMbps(modelData.downloadMbps) + " ↓  " + root.formatSpeedTestMbps(modelData.uploadMbps) + " ↑"
+                color: root.bar.foreground
+                font.family: root.bar.fontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              visible: !!(modelData.serverIp || modelData.serverHost || modelData.connection)
+              text: {
+                var parts = []
+                if (modelData.serverIp) parts.push(modelData.serverIp)
+                else if (modelData.serverHost) parts.push(modelData.serverHost)
+                if (modelData.connection) parts.push(modelData.connection)
+                return parts.join(" · ")
+              }
+              color: root.bar.foreground
+              opacity: 0.5
+              font.family: root.bar.fontFamily
+              font.pixelSize: Style.font.caption
+              elide: Text.ElideRight
+              width: parent.width
+            }
           }
         }
       }
@@ -1912,6 +2507,48 @@ Panel {
             }
           }
         }
+
+        footer: Component {
+          Item {
+            width: networkList.width
+            height: root.hiddenCount > 0 ? hiddenHeader.implicitHeight + Style.space(8) : 0
+            visible: root.hiddenCount > 0
+
+            RowLayout {
+              id: hiddenHeader
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: parent.top
+              anchors.topMargin: Style.space(8)
+              spacing: Style.space(8)
+
+              PanelSectionHeader {
+                text: strings.t("network.hiddenNetworks") + " (" + root.hiddenCount + ")"
+                foreground: root.bar.foreground
+                fontFamily: root.bar.fontFamily
+                Layout.fillWidth: true
+              }
+
+              Text {
+                textFormat: Text.PlainText
+                text: root.hiddenNetworksExpanded ? "󰅃" : "󰅀"
+                color: root.bar.foreground
+                opacity: 0.7
+                font.family: root.bar.fontFamily
+                font.pixelSize: Style.font.body
+              }
+            }
+
+            MouseArea {
+              anchors.fill: hiddenHeader
+              cursorShape: Qt.PointingHandCursor
+              onClicked: {
+                root.hiddenNetworksExpanded = !root.hiddenNetworksExpanded
+                root.rebuildWifiRows()
+              }
+            }
+          }
+        }
       }
     }
     }
@@ -2117,54 +2754,91 @@ Panel {
         anchors.verticalCenter: parent.verticalCenter
       }
 
-      // The right edge shows a lock for networks that require credentials and
-      // reveals Forget on hover. Known passwordless networks show Forget
-      // directly rather than reserving an invisible or misleading target.
-      Item {
-        id: rightAction
-        visible: row.requiresCredentials || row.canForget
-        width: Style.space(22)
-        implicitHeight: lockIndicator.implicitHeight
+      Row {
+        id: rowActions
+        spacing: Style.space(4)
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
 
-        Text {
-          id: lockIndicator
-          textFormat: Text.PlainText
-          visible: row.requiresCredentials || row.forgetVisible
-          width: parent.width
-          anchors.verticalCenter: parent.verticalCenter
-          horizontalAlignment: Text.AlignHCenter
-          text: row.forgetVisible ? "󰅙" : "󰌾"
-          color: row.forgetVisible ? root.bar.urgent : Qt.darker(root.bar.foreground, 1.4)
-          font.family: root.bar.fontFamily
-          font.pixelSize: Style.font.subtitle
+        Item {
+          id: hideAction
+          visible: !!(row.net && row.net.ssid) && (rowMouse.containsMouse || row.isSelected || row.net.hidden)
+          width: Style.space(22)
+          height: Style.space(22)
+
+          Text {
+            textFormat: Text.PlainText
+            anchors.centerIn: parent
+            text: row.net && row.net.hidden ? "󰈈" : "󰈉"
+            color: Qt.darker(root.bar.foreground, 1.2)
+            font.family: root.bar.fontFamily
+            font.pixelSize: Style.font.subtitle
+          }
+
+          MouseArea {
+            id: hideMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            acceptedButtons: Qt.LeftButton
+            cursorShape: Qt.PointingHandCursor
+            onClicked: {
+              if (!row.net) return
+              if (row.net.hidden) root.unhideSsid(row.net.ssid)
+              else root.hideSsid(row.net.ssid)
+            }
+          }
+
+          PanelToolTip {
+            visible: hideMouse.containsMouse
+            text: row.net && row.net.hidden ? strings.t("network.unhideNetwork") : strings.t("network.hideNetwork")
+            fontFamily: root.bar.fontFamily
+          }
         }
 
-        BorderSurface {
-          anchors.fill: parent
-          visible: row.forgetFocused
-          color: Style.hoverFillFor(root.bar.urgent, root.bar.urgent)
-          borderSpec: Border.controlSpec("hover-cursor", root.bar.urgent, root.bar.urgent)
-          radius: Style.cornerRadius
-          z: -1
-        }
+        Item {
+          id: rightAction
+          visible: row.requiresCredentials || row.canForget
+          width: Style.space(22)
+          height: Style.space(22)
 
-        MouseArea {
-          id: rightMouse
-          anchors.fill: parent
-          hoverEnabled: true
-          acceptedButtons: Qt.LeftButton
-          enabled: row.canForget && !root.busy
-          cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-          onContainsMouseChanged: if (containsMouse) { root.cursorActive = true; root.focusSection = "wifi"; root.selectedIndex = row.index; root.wifiActionFocused = true }
-          onClicked: if (row.net) root.forget(row.net)
-        }
+          Text {
+            id: lockIndicator
+            textFormat: Text.PlainText
+            visible: row.requiresCredentials || row.forgetVisible
+            width: parent.width
+            anchors.verticalCenter: parent.verticalCenter
+            horizontalAlignment: Text.AlignHCenter
+            text: row.forgetVisible ? "󰅙" : "󰌾"
+            color: row.forgetVisible ? root.bar.urgent : Qt.darker(root.bar.foreground, 1.4)
+            font.family: root.bar.fontFamily
+            font.pixelSize: Style.font.subtitle
+          }
 
-        PanelToolTip {
-          visible: rightMouse.containsMouse || row.forgetFocused
-          text: strings.t("network.forgetNetwork")
-          fontFamily: root.bar.fontFamily
+          BorderSurface {
+            anchors.fill: parent
+            visible: row.forgetFocused
+            color: Style.hoverFillFor(root.bar.urgent, root.bar.urgent)
+            borderSpec: Border.controlSpec("hover-cursor", root.bar.urgent, root.bar.urgent)
+            radius: Style.cornerRadius
+            z: -1
+          }
+
+          MouseArea {
+            id: rightMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            acceptedButtons: Qt.LeftButton
+            enabled: row.canForget && !root.busy
+            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+            onContainsMouseChanged: if (containsMouse) { root.cursorActive = true; root.focusSection = "wifi"; root.selectedIndex = row.index; root.wifiActionFocused = true }
+            onClicked: if (row.net) root.forget(row.net)
+          }
+
+          PanelToolTip {
+            visible: rightMouse.containsMouse || row.forgetFocused
+            text: strings.t("network.forgetNetwork")
+            fontFamily: root.bar.fontFamily
+          }
         }
       }
 
@@ -2173,8 +2847,8 @@ Panel {
         spacing: Style.space(1)
         anchors.left: networkIcon.right
         anchors.leftMargin: Style.space(10)
-        anchors.right: rightAction.visible ? rightAction.left : parent.right
-        anchors.rightMargin: rightAction.visible ? Style.space(8) : 0
+        anchors.right: rowActions.visible ? rowActions.left : parent.right
+        anchors.rightMargin: rowActions.visible ? Style.space(8) : 0
         anchors.verticalCenter: parent.verticalCenter
 
         Text {
@@ -2353,6 +3027,177 @@ Panel {
     }
   }
 
+
+  NetworkSpeedTestOverlay {
+    fontFamily: Style.font.family
+    layerNamespace: "omarchy-network-plus-speedtest"
+    title: root.speedTestConnection
+    leftLabel: strings.t("speedtest.download")
+    rightLabel: strings.t("speedtest.upload")
+    runAgainTooltip: Commons.I18n.t("speedtest.measureAgainVia").arg(root.speedTestServerHost)
+    running: root.speedTestRunning
+    leftValue: root.speedTestDownloadValue
+    rightValue: root.speedTestUploadValue
+    leftLive: root.speedTestRunning && root.speedTestPhase === "down"
+    rightLive: root.speedTestRunning && root.speedTestPhase === "up"
+    error: root.speedTestError
+    open: root.speedTestOverlayOpen
+    historyTitle: strings.t("network.speedTestHistory")
+    noHistoryText: strings.t("network.speedTestNoHistory")
+    clearHistoryText: strings.t("network.speedTestClearHistory")
+    pingLabel: strings.t("network.ping")
+    packetLossLabel: strings.t("network.packetLoss")
+    publicIpLabel: strings.t("network.speedTestPublicIp")
+    serverLabel: strings.t("network.speedTestServer")
+    backText: strings.t("network.speedTestBack")
+    copyHint: strings.t("network.clickToCopy")
+    downloadLabel: strings.t("speedtest.download")
+    uploadLabel: strings.t("speedtest.upload")
+    peakLabel: strings.t("network.speedTestPeak")
+    avgLabel: strings.t("network.speedTestAvg")
+    durationLabel: strings.t("network.speedTestDuration")
+    samplesLabel: strings.t("network.speedTestSamples")
+    historyItems: root.speedTestOverlayHistory()
+    onCloseRequested: root.closeSpeedTest()
+    onRunAgainRequested: root.runSpeedTest()
+    onClearHistoryRequested: {
+      root.speedTestHistory = []
+      root.saveSpeedTestHistory()
+    }
+  }
+
+  Process {
+    id: speedTestProc
+    stdout: SplitParser { onRead: function(line) { root.updateSpeedTestLine(line) } }
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.speedTestStderr = String(text || "").trim()
+        if (root.speedTestError !== "" && root.speedTestStderr !== "") root.speedTestError = root.speedTestStderr
+      }
+    }
+    onExited: function(exitCode) {
+      speedTestPhaseTimer.stop()
+
+      if (root.speedTestPendingRun) {
+        root.speedTestPendingRun = false
+        root.speedTestExpectedStop = false
+        if (root.speedTestOverlayOpen) Qt.callLater(root.runSpeedTest)
+        return
+      }
+
+      if (!root.speedTestExpectedStop && exitCode !== 0) {
+        root.speedTestError = root.speedTestStderr || strings.t("speedtest.failed")
+        root.speedTestPhase = ""
+        root.speedTestRunning = false
+        return
+      }
+
+      root.speedTestExpectedStop = false
+      root.finishSpeedTestPhase()
+    }
+  }
+
+  Timer {
+    id: speedTestPhaseTimer
+    interval: 20000
+    repeat: false
+    onTriggered: root.stopSpeedTestPhase()
+  }
+
+  Process {
+    id: speedTestIpProc
+    command: ["bash", "-c", "getent ahostsv4 speed.omarchy.org | awk '{print $1; exit}'"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var ip = String(text || "").trim().split(/\s+/)[0] || ""
+        if (ip) root.speedTestServerIp = ip
+      }
+    }
+  }
+
+  Process {
+    id: speedTestPublicIpProc
+    command: ["bash", "-c", "curl -4 -fsS --max-time 4 https://ipinfo.io/json 2>/dev/null || curl -4 -fsS --max-time 4 https://ifconfig.me 2>/dev/null || true"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var raw = String(text || "").trim()
+        if (!raw) return
+        try {
+          var obj = JSON.parse(raw)
+          if (obj.ip) root.speedTestPublicIp = String(obj.ip)
+          if (obj.city) root.speedTestCity = String(obj.city)
+          if (obj.country) root.speedTestCountry = String(obj.country)
+          if (obj.org) {
+            var org = String(obj.org)
+            root.speedTestProvider = org
+            var m = /^AS(\d+)\s*(.*)$/.exec(org)
+            if (m) {
+              root.speedTestAsn = "AS" + m[1]
+              if (m[2]) root.speedTestProvider = m[2]
+            }
+          }
+          return
+        } catch (e) {}
+        var ip = raw.split(/\s+/)[0] || ""
+        if (ip && ip.indexOf(".") !== -1) root.speedTestPublicIp = ip
+      }
+    }
+  }
+
+  Process {
+    id: speedTestWifiInfoProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var lines = String(text || "").replace(/\r\n/g, "\n").split("\n")
+        var std = (lines[0] || "").trim()
+        var band = (lines[1] || "").trim()
+        var tx = (lines[2] || "").trim()
+        if (std) root.speedTestWifiStandard = std
+        if (band) root.speedTestWifiBand = band
+        if (tx) root.speedTestLinkSpeed = tx
+      }
+    }
+  }
+
+  Process {
+    id: speedTestSaveProc
+  }
+
+  FileView {
+    id: speedTestHistoryFile
+    path: root.speedTestHistoryPath
+    printErrors: false
+    onLoaded: {
+      var parsed = []
+      try { parsed = JSON.parse(text()) } catch (e) { parsed = [] }
+      root.speedTestHistory = Array.isArray(parsed) ? parsed : []
+    }
+    onLoadFailed: root.speedTestHistory = []
+  }
+
+  Process {
+    id: hiddenSsidsSaveProc
+  }
+
+  FileView {
+    id: hiddenSsidsFile
+    path: root.hiddenSsidsPath
+    printErrors: false
+    onLoaded: {
+      var parsed = []
+      try { parsed = JSON.parse(text()) } catch (e) { parsed = [] }
+      root.hiddenSsids = Array.isArray(parsed) ? parsed.map(String) : []
+      root.rebuildWifiRows()
+    }
+    onLoadFailed: {
+      root.hiddenSsids = []
+      root.rebuildWifiRows()
+    }
+  }
 
   component DetailValue: InfoValue {
     property bool copyable: false
