@@ -1639,7 +1639,10 @@ Panel {
             text: root.info.ip ? (root.info.ip + (root.info.prefix ? "/" + root.info.prefix : "")) : "--"
             copyable: !!root.info.ip
             tooltipText: strings.t("network.copyIp")
-            hoverText: Model.prefixToNetmask(root.info.prefix)
+            hoverText: {
+              var mask = Model.prefixToNetmask(root.info.prefix)
+              return (root.info.ip && mask) ? (root.info.ip + " / " + mask) : ""
+            }
           }
           InfoLabel { text: strings.t("network.gateway") }
           DetailValue {

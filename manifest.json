@@ -4,6 +4,7 @@
   "name": "Network Plus",
   "version": "1.0.0",
   "author": "fbnmtz",
+  "license": "MIT",
   "description": "Network status, Wi-Fi management, and connection details",
   "kinds": [
     "bar-widget"

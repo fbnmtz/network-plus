@@ -4,7 +4,6 @@ A network bar plugin for Omarchy, with connection status, Wi-Fi management, and 
 
 ![Preview](preview.png)
 
-
 ## Features
 
 - Connection status (Wi-Fi/Ethernet/disconnected)
@@ -22,21 +21,21 @@ A network bar plugin for Omarchy, with connection status, Wi-Fi management, and 
 ## Requirements
 
 - Omarchy 4.5 / 4.6+ with `omarchy-shell`
-- Omarchy network commands available on the system (`omarchy-network-status`, `omarchy-network-wifi`, `omarchy-network-band`, etc.)
-- `jq`, `ip`, `nmcli`/NetworkManager (dependencies already expected in an Omarchy environment)
+- Omarchy network commands available on the system (`omarchy-network-status`, `omarchy-network-wifi`, `omarchy-network-band`, `omarchy-network-captive-portal`)
+- `jq`, `ip`, `nmcli`/NetworkManager (already expected in an Omarchy environment)
 
 ## Installation
 
 From a public Git repository:
 
 ```bash
-omarchy plugin add <GIT_REPOSITORY_URL> --enable
+omarchy plugin add https://github.com/fbnmtz/network-plus --enable
 ```
 
 Or manually, by cloning into the plugins directory:
 
 ```bash
-git clone <GIT_REPOSITORY_URL> ~/.config/omarchy/plugins/fbnmtz.network-plus
+git clone https://github.com/fbnmtz/network-plus ~/.config/omarchy/plugins/fbnmtz.network-plus
 omarchy plugin enable fbnmtz.network-plus
 ```
 
@@ -58,29 +57,6 @@ If installed manually, also remove the directory:
 ```bash
 rm -rf ~/.config/omarchy/plugins/fbnmtz.network-plus
 ```
-
-## Omarchy Marketplace Publishing
-
-Checklist for publishing/submission:
-
-- [ ] **Public** GitHub repository
-- [ ] Valid `manifest.json` at the repository root (with `schemaVersion`, `id`, `name`, `version`, `author`, `description`, `kinds`, `entryPoints`)
-- [ ] Root `README.md` with installation, usage, dependencies, and removal instructions
-- [ ] Root `LICENSE`
-- [ ] Unique ID outside the reserved `omarchy.*` namespace
-- [ ] Optional root preview (`preview.png`, `.jpg`, `.jpeg`, `.webp`, or `.avif`)
-- [ ] Safe installation and removal (no destructive/unsafe install scripts)
-- [ ] Local validation:
-
-```bash
-omarchy plugin validate .
-```
-
-References:
-
-- [Build & Publish - Omarchy Plugins](https://plugins.omarchy.org/publish.html)
-- [Submission guide](https://github.com/omacom/omarchy-plugin-marketplace/blob/main/SUBMISSION.md)
-- [Security baseline](https://github.com/omacom/omarchy-plugin-marketplace/blob/main/SECURITY.md#automated-security-baseline)
 
 ## Structure
 
