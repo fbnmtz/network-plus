@@ -112,6 +112,8 @@ Panel {
 
   readonly property bool networkManagerAvailable: Networking.backend === NetworkBackendType.NetworkManager
   readonly property var networkDevices: Networking.devices ? Networking.devices.values : []
+  readonly property string pluginDir: String(Qt.resolvedUrl(".")).replace(/^file:\/\//, "")
+  function scriptPath(name) { return pluginDir + "/scripts/" + name }
   property var extraInterfaces: []
   readonly property var availableInterfaces: {
     var list = []
@@ -138,7 +140,10 @@ Panel {
   }
   readonly property string effectiveInterface: selectedInterface || info.iface || ""
   onSelectedInterfaceChanged: handleSelectedInterfaceChanged()
-  onEffectiveInterfaceChanged: refreshDnsServers()
+  onEffectiveInterfaceChanged: {
+    refreshDnsServers()
+    refreshEgressIp(true)
+  }
   readonly property var wifiDevice: findDevice(DeviceType.Wifi)
   readonly property var wifiNetworkObjects: wifiDevice && wifiDevice.networks ? wifiDevice.networks.values : []
   // Bound here rather than in a row, so it also sees networks with no delegate:
@@ -161,6 +166,7 @@ Panel {
   property bool customDnsEditing: false
   property string customDnsText: ""
   property string customDnsError: ""
+  property double egressIpFetchedAt: 0
   // Wi-Fi band state from `omarchy-network-band`. `bandCurrent` is the band
   // the radio is actually on; `bandSelected` is the pinned choice ("auto" when
   // nothing is pinned), and the two differ whenever Auto is in effect.
@@ -619,7 +625,7 @@ Panel {
 
   function copyToClipboard(value) {
     if (!value || !root.bar) return
-    Quickshell.execDetached(["bash", "-c", "printf %s " + Util.shellQuote(value) + " | wl-copy"])
+    Quickshell.execDetached([root.scriptPath("copy-clipboard.sh"), String(value)])
   }
 
   // NetworkManager performs the HTTP probe (including unexpected page bodies,
@@ -717,7 +723,7 @@ Panel {
     refreshDnsServers()
     refreshEgressIp()
     if (!dnsProc.running) {
-      dnsProc.command = ["bash", "-c", root.dnsCommand("") + "; omarchy-region"]
+      dnsProc.command = [root.scriptPath("dns-status.sh")]
       dnsProc.running = true
     }
     if (!bandProc.running) {
@@ -755,12 +761,15 @@ Panel {
       return
     }
     pendingDnsServersIface = ""
-    dnsServersProc.command = ["bash", "-c", "iface=\"$1\"; nmcli -t -f IP4.DNS device show \"$iface\" 2>/dev/null | awk -F: '/^IP4[.]DNS/{sub(/^[^:]+:/,\"\"); if($0!=\"\") print}'", "bash", iface]
+    dnsServersProc.ifaceArg = iface
+    dnsServersProc.command = [root.scriptPath("dns-servers.sh"), iface]
     dnsServersProc.running = true
   }
 
-  function refreshEgressIp() {
+  function refreshEgressIp(force) {
     if (egressIpProc.running) return
+    var now = Date.now()
+    if (!force && egressIpFetchedAt > 0 && (now - egressIpFetchedAt) < 120000 && egressIp !== "") return
     egressIpProc.running = true
   }
 
@@ -807,10 +816,8 @@ Panel {
     customDnsError = ""
     var servers = v.servers.join(",")
     root.pendingDnsProvider = "Custom"
-    actionProc.command = ["bash", "-c", "printf '%s\\n' \"$1\" | /usr/bin/omarchy-dns Custom", "bash", servers]
+    actionProc.command = [root.scriptPath("set-custom-dns.sh"), servers]
     actionProc.running = true
-    customDnsEditing = false
-    customDnsText = ""
   }
 
   function updateExtraInterfaces(raw) {
@@ -1338,26 +1345,20 @@ Panel {
     speedTestLinkSpeed = ""
     var iface = info.iface || ""
     if (!iface || info.type !== "wifi") return
-    speedTestWifiInfoProc.command = ["bash", "-c", "iface=\"$1\"; out=$(iw dev \"$iface\" link 2>/dev/null); tx=$(printf '%s\\n' \"$out\" | awk -F': ' '/tx bitrate/{print $2; exit}'); freq=$(printf '%s\\n' \"$out\" | awk -F': ' '/freq/{print $2; exit}'); std=\"\"; case \"$tx\" in *EHT-MCS*) std='Wi-Fi 7' ;; *HE-MCS*) std='Wi-Fi 6' ;; *VHT-MCS*) std='Wi-Fi 5' ;; *MCS*) std='Wi-Fi 4' ;; esac; band=\"\"; case \"$freq\" in 2*) band='2.4 GHz' ;; 5*) band='5 GHz' ;; 6*) band='6 GHz' ;; esac; printf '%s\\n' \"$std\"; printf '%s\\n' \"$band\"; printf '%s\\n' \"$tx\"", "bash", iface]
+    speedTestWifiInfoProc.command = [root.scriptPath("speedtest-wifi-info.sh"), iface]
     speedTestWifiInfoProc.running = false
     speedTestWifiInfoProc.running = true
   }
 
   function resolveSpeedTestAsnPrefixes(asnNumber) {
-    var asn = String(asnNumber || "").replace(/^AS/i, "").trim()
+    var asn = String(asnNumber || "").replace(/^AS/i, "").replace(/[^0-9]/g, "").trim()
     if (!asn) {
       speedTestAsnPrefixes = ""
       return
     }
-    speedTestAsnPrefixesProc.command = ["bash", "-c", "asn=\"$1\"; curl -4 -fsS --max-time 5 \"https://api.bgpview.io/asn/$asn/prefixes\" 2>/dev/null | python3 -c 'import json,sys\ntry:\n d=json.load(sys.stdin)\n p=d.get(\"data\",{}).get(\"ipv4_prefixes\",[])\n out=[x.get(\"prefix\",\"\") for x in p if x.get(\"prefix\")]\n print(\", \".join(out[:12]))\nexcept Exception:\n pass' || true", "bash", asn]
+    speedTestAsnPrefixesProc.command = [root.scriptPath("speedtest-asn-prefixes.sh"), asn]
     speedTestAsnPrefixesProc.running = false
     speedTestAsnPrefixesProc.running = true
-  }
-
-  function dnsCommand(provider) {
-    var command = "omarchy-dns"
-    if (provider) command += " " + Util.shellQuote(provider)
-    return command
   }
 
   function setDns(provider) {
@@ -1376,7 +1377,7 @@ Panel {
     customDnsEditing = false
     customDnsError = ""
     root.pendingDnsProvider = provider
-    actionProc.command = ["bash", "-c", root.dnsCommand(provider)]
+    actionProc.command = [root.scriptPath("set-dns.sh"), provider]
     actionProc.running = true
   }
 
@@ -1627,7 +1628,7 @@ Panel {
   // Pulls everything we want about the active route's interface in one shot.
   Process {
     id: detailsProc
-    command: ["bash", "-c", "omarchy-network-status --verbose; dev=$(ip -j route get 1.1.1.1 2>/dev/null | jq -r '.[0].dev // empty'); [ -n \"$dev\" ] && [ -r \"/sys/class/net/$dev/address\" ] && printf 'mac\\t%s\\n' \"$(cat /sys/class/net/$dev/address)\""]
+    command: [root.scriptPath("details.sh")]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.updateDetails(text)
@@ -1644,7 +1645,7 @@ Panel {
 
   Process {
     id: extraInterfacesProc
-    command: ["bash", "-c", "nmcli -t -f DEVICE,TYPE,STATE device status 2>/dev/null | while IFS=: read -r dev type state; do [ -z \"$dev\" ] && continue; oper=$(cat /sys/class/net/\"$dev\"/operstate 2>/dev/null || echo down); up=0; case \"$oper\" in up) up=1 ;; unknown) if printf '%s' \"$dev\" | grep -qiE 'tailscale|^ts[0-9]'; then if command -v tailscale >/dev/null 2>&1 && tailscale status --peers=false 2>/dev/null | head -n1 | grep -qE '^[0-9]'; then up=1; elif ip -4 addr show dev \"$dev\" 2>/dev/null | grep -q 'inet '; then up=1; fi; elif printf '%s' \"$state\" | grep -qi 'connected'; then up=1; elif ip -4 addr show dev \"$dev\" 2>/dev/null | grep -q 'inet '; then up=1; fi ;; esac; printf '%s:%s:%s:%s\\n' \"$dev\" \"$type\" \"$state\" \"$up\"; done"]
+    command: [root.scriptPath("interfaces.sh")]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.updateExtraInterfaces(text)
@@ -1697,7 +1698,7 @@ Panel {
     onTriggered: {
       root.refreshDnsServers()
       if (!dnsProc.running) {
-        dnsProc.command = ["bash", "-c", root.dnsCommand("") + "; omarchy-region"]
+        dnsProc.command = [root.scriptPath("dns-status.sh")]
         dnsProc.running = true
       }
     }
@@ -1713,11 +1714,19 @@ Panel {
 
   Process {
     id: dnsServersProc
+    property string ifaceArg: ""
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
-        var lines = String(text || "").trim().split(/\r?\n/).filter(function(l) { return l.trim() !== "" })
-        root.dnsServerList = lines
+        var lines = String(text || "").trim().split(/\r?\n/)
+        var out = []
+        for (var i = 0; i < lines.length; i++) {
+          var ip = String(lines[i] || "").trim()
+          if (root.isValidIpv4(ip) && out.indexOf(ip) === -1) out.push(ip)
+          if (out.length >= 4) break
+        }
+        // Only apply if still relevant; pending refresh handles iface changes.
+        root.dnsServerList = out.slice(0, 2)
         if (root.pendingDnsServersIface !== "") {
           root.pendingDnsServersIface = ""
           root.refreshDnsServers()
@@ -1728,12 +1737,15 @@ Panel {
 
   Process {
     id: egressIpProc
-    command: ["bash", "-c", "curl -4 -fsS --max-time 4 https://api.ipify.org 2>/dev/null || curl -4 -fsS --max-time 4 https://ifconfig.me 2>/dev/null || true"]
+    command: [root.scriptPath("egress-ip.sh")]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
         var ip = String(text || "").trim().split(/\s+/)[0] || ""
-        if (ip) root.egressIp = ip
+        if (root.isValidIpv4(ip)) {
+          root.egressIp = ip
+          root.egressIpFetchedAt = Date.now()
+        }
       }
     }
   }
@@ -1769,8 +1781,15 @@ Panel {
       if (root.pendingDnsProvider !== "") {
         if (exitCode === 0) {
           root.dnsProvider = root.pendingDnsProvider
+          if (root.pendingDnsProvider === "Custom") {
+            root.customDnsEditing = false
+            root.customDnsText = ""
+            root.customDnsError = ""
+          }
           root.refreshDnsServers()
           dnsRefreshTimer.restart()
+        } else if (root.pendingDnsProvider === "Custom") {
+          root.customDnsError = strings.t("network.dnsCustomApplyFailed")
         }
         root.pendingDnsProvider = ""
       }
@@ -3426,45 +3445,47 @@ Panel {
 
   Process {
     id: speedTestIpProc
-    command: ["bash", "-c", "getent ahostsv4 speed.omarchy.org | awk '{print $1; exit}'"]
+    command: [root.scriptPath("speedtest-server-ip.sh")]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
         var ip = String(text || "").trim().split(/\s+/)[0] || ""
-        if (ip) root.speedTestServerIp = ip
+        if (root.isValidIpv4(ip)) root.speedTestServerIp = ip
       }
     }
   }
 
   Process {
     id: speedTestPublicIpProc
-    command: ["bash", "-c", "curl -4 -fsS --max-time 4 https://ipinfo.io/json 2>/dev/null || curl -4 -fsS --max-time 4 https://ifconfig.me 2>/dev/null || true"]
+    command: [root.scriptPath("speedtest-public-ip.sh")]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
         var raw = String(text || "").trim()
         if (!raw) return
+        var limit = function(v, n) { return String(v || "").slice(0, n) }
         try {
           var obj = JSON.parse(raw)
-          if (obj.ip) root.speedTestPublicIp = String(obj.ip)
-          if (obj.city) root.speedTestCity = String(obj.city)
-          if (obj.country) root.speedTestCountry = String(obj.country)
+          var ip = limit(obj.ip, 64).trim()
+          if (root.isValidIpv4(ip) || /^[0-9a-fA-F:.]+$/.test(ip)) root.speedTestPublicIp = ip
+          if (obj.city) root.speedTestCity = limit(obj.city, 64)
+          if (obj.country) root.speedTestCountry = limit(obj.country, 16)
           if (obj.org) {
-            var org = String(obj.org)
+            var org = limit(obj.org, 128)
             root.speedTestProvider = org
             root.speedTestAsn = ""
             root.speedTestAsnPrefixes = ""
             var m = /^AS(\d+)\s*(.*)$/.exec(org)
             if (m) {
               root.speedTestAsn = "AS" + m[1]
-              if (m[2]) root.speedTestProvider = m[2]
+              if (m[2]) root.speedTestProvider = limit(m[2], 96)
               root.resolveSpeedTestAsnPrefixes(m[1])
             }
           }
           return
         } catch (e) {}
-        var ip = raw.split(/\s+/)[0] || ""
-        if (ip && ip.indexOf(".") !== -1) root.speedTestPublicIp = ip
+        var ip2 = raw.split(/\s+/)[0] || ""
+        if (root.isValidIpv4(ip2)) root.speedTestPublicIp = ip2
       }
     }
   }

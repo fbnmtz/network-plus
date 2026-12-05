@@ -101,6 +101,7 @@
   "network.dnsCustomApply": "Apply",
   "network.dnsCustomEmpty": "Enter at least one DNS server",
   "network.dnsCustomInvalid": "Invalid DNS address: %1",
+  "network.dnsCustomApplyFailed": "Failed to apply custom DNS",
   "network.copyDns": "Copy DNS servers",
   "network.egressIp": "Egress IP",
   "network.copyEgressIp": "Copy egress IP"

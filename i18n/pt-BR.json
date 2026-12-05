@@ -101,6 +101,7 @@
   "network.dnsCustomApply": "Aplicar",
   "network.dnsCustomEmpty": "Informe ao menos um servidor DNS",
   "network.dnsCustomInvalid": "Endereço DNS inválido: %1",
+  "network.dnsCustomApplyFailed": "Falha ao aplicar DNS customizado",
   "network.copyDns": "Copiar servidores DNS",
   "network.egressIp": "IP de saída",
   "network.copyEgressIp": "Copiar IP de saída"
