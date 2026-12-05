@@ -38,9 +38,10 @@ Panel {
   readonly property bool viewingActiveInterface: !selectedInterface || selectedInterface === (info.iface || "")
 
   // Throughput tracking. Rates are computed as deltas between successive
-  // `omarchy-network-status --verbose` samples (~1.5s apart via detailsPoll).
-  // We hold "prev" alongside a timestamp so the first sample after open or
-  // after an interface switch doesn't manufacture a spike.
+  // `details.sh` samples (~3s apart via detailsPoll); ping probes are only
+  // requested while ping/loss is visible. We hold "prev" alongside a
+  // timestamp so the first sample after open or after an interface switch
+  // doesn't manufacture a spike.
   property real prevRxBytes: 0
   property real prevTxBytes: 0
   property real prevSampleTime: 0
@@ -203,10 +204,30 @@ Panel {
     if (!cfgSpeedtestSaveHistory && (speedTestHistory || []).length > 0) confirmClearSpeedHistory = true
     if (cfgSpeedtestSaveHistory) confirmClearSpeedHistory = false
   }
+  // Opting out must also drop identifiers already collected in this session:
+  // otherwise the next record keeps persisting them.
+  onCfgSpeedtestPublicIpChanged: if (!cfgSpeedtestPublicIp) speedTestPublicIp = ""
+  onCfgSpeedtestProviderChanged: if (!cfgSpeedtestProvider) {
+    speedTestProvider = ""
+    speedTestCity = ""
+    speedTestCountry = ""
+  }
+  onCfgSpeedtestAsnChanged: if (!cfgSpeedtestAsn) {
+    speedTestAsn = ""
+    speedTestAsnPrefixes = ""
+  }
   onCfgShowDnsChanged: if (cfgShowDns) refreshDnsServers()
-  onCfgShowEgressIpChanged: if (cfgShowEgressIp && cfgEgressFetchEnabled && !egressIp) refreshEgressIp(true)
   property bool cfgEgressFetchEnabled: false
-  onCfgEgressFetchEnabledChanged: if (cfgEgressFetchEnabled && cfgShowEgressIp) refreshEgressIp(true)
+  // Egress lookup runs only from an explicit click ("Fetch now"). Enabling
+  // the toggle or restoring config must not contact an external service.
+  onCfgShowEgressIpChanged: if (!cfgShowEgressIp) {
+    egressIp = ""
+    egressIpFetchedAt = 0
+  }
+  onCfgEgressFetchEnabledChanged: if (!cfgEgressFetchEnabled) {
+    egressIp = ""
+    egressIpFetchedAt = 0
+  }
   property string manualIpAddress: ""
   property string manualPrefix: "24"
   property string manualGateway: ""
@@ -679,8 +700,11 @@ Panel {
   }
 
   function copyToClipboard(value) {
-    if (!value || !root.bar) return
-    Quickshell.execDetached([root.scriptPath("copy-clipboard.sh"), String(value)])
+    if (!value || !root.bar || clipboardProc.running) return
+    clipboardProc.payload = String(value)
+    clipboardProc.stdinEnabled = true
+    clipboardProc.command = [root.scriptPath("copy-clipboard.sh")]
+    clipboardProc.running = true
   }
 
   // NetworkManager performs the HTTP probe (including unexpected page bodies,
@@ -1155,7 +1179,9 @@ Panel {
   }
 
   function saveHiddenSsids() {
-    hiddenSsidsSaveProc.command = [root.scriptPath("write-state-file.sh"), hiddenSsidsPath, JSON.stringify(hiddenSsids || [])]
+    hiddenSsidsSaveProc.payload = JSON.stringify(hiddenSsids || [])
+    hiddenSsidsSaveProc.stdinEnabled = true
+    hiddenSsidsSaveProc.command = [root.scriptPath("write-state-file.sh"), hiddenSsidsPath]
     hiddenSsidsSaveProc.running = true
   }
 
@@ -1203,7 +1229,9 @@ Panel {
   }
 
   function saveConfig() {
-    configSaveProc.command = [root.scriptPath("write-state-file.sh"), configPath, JSON.stringify(configObject())]
+    configSaveProc.payload = JSON.stringify(configObject())
+    configSaveProc.stdinEnabled = true
+    configSaveProc.command = [root.scriptPath("write-state-file.sh"), configPath]
     configSaveProc.running = true
   }
 
@@ -1423,13 +1451,13 @@ Panel {
       durationSec: durationSec,
       serverHost: speedTestServerHost || "speed.omarchy.org",
       serverIp: speedTestServerIp || "",
-      publicIp: speedTestPublicIp || "",
+      publicIp: cfgSpeedtestPublicIp ? (speedTestPublicIp || "") : "",
       localIp: info.ip || "",
-      provider: speedTestProvider || "",
-      asn: speedTestAsn || "",
-      asnPrefixes: speedTestAsnPrefixes || "",
-      city: speedTestCity || "",
-      country: speedTestCountry || "",
+      provider: cfgSpeedtestProvider ? (speedTestProvider || "") : "",
+      asn: cfgSpeedtestAsn ? (speedTestAsn || "") : "",
+      asnPrefixes: cfgSpeedtestAsn ? (speedTestAsnPrefixes || "") : "",
+      city: cfgSpeedtestProvider ? (speedTestCity || "") : "",
+      country: cfgSpeedtestProvider ? (speedTestCountry || "") : "",
       pingMs: hasInternetPing ? internetPingLatency : -1,
       packetLoss: hasInternetPing ? internetPingPacketLoss : -1,
       connection: speedTestConnection || currentConnectionName(),
@@ -1518,7 +1546,9 @@ Panel {
   }
 
   function persistSpeedTestHistory() {
-    speedTestSaveProc.command = [root.scriptPath("write-state-file.sh"), speedTestHistoryPath, JSON.stringify(speedTestHistory || [])]
+    speedTestSaveProc.payload = JSON.stringify(speedTestHistory || [])
+    speedTestSaveProc.stdinEnabled = true
+    speedTestSaveProc.command = [root.scriptPath("write-state-file.sh"), speedTestHistoryPath]
     speedTestSaveProc.running = true
   }
 
@@ -1536,7 +1566,9 @@ Panel {
   function removeSpeedTestRecord(timestamp) {
     var ts = String(timestamp || "")
     speedTestHistory = (speedTestHistory || []).filter(function(r) { return String(r.timestamp || "") !== ts })
-    saveSpeedTestHistory()
+    // Persist even when automatic history saving is off: the user asked to
+    // delete an existing record and it must not reappear after a reload.
+    persistSpeedTestHistory()
   }
 
   function resolveSpeedTestServerIp() {
@@ -1545,8 +1577,22 @@ Panel {
   }
 
   function resolveSpeedTestPublicIp() {
-    if (!cfgSpeedtestPublicIp && !cfgSpeedtestProvider) return
-    var mode = cfgSpeedtestProvider ? "full" : "ip"
+    if (!cfgSpeedtestPublicIp && !cfgSpeedtestProvider && !cfgSpeedtestAsn) return
+    // Drop the previous lookup before fetching so a failed request cannot
+    // leave stale identifiers to be written into the next record.
+    if (cfgSpeedtestPublicIp) speedTestPublicIp = ""
+    if (cfgSpeedtestProvider) {
+      speedTestProvider = ""
+      speedTestCity = ""
+      speedTestCountry = ""
+    }
+    if (cfgSpeedtestAsn) {
+      speedTestAsn = ""
+      speedTestAsnPrefixes = ""
+    }
+    // ipinfo's JSON carries ASN/org, so an ASN-only request still needs the
+    // full response rather than the plain-IP endpoint.
+    var mode = (cfgSpeedtestProvider || cfgSpeedtestAsn) ? "full" : "ip"
     speedTestPublicIpProc.command = [root.scriptPath("speedtest-public-ip.sh"), mode]
     speedTestPublicIpProc.running = false
     speedTestPublicIpProc.running = true
@@ -1833,6 +1879,7 @@ Panel {
   implicitHeight: button.implicitHeight
 
   Component.onCompleted: {
+    secureStateProc.running = true
     refresh()
     loadSpeedTestHistory()
     loadHiddenSsids()
@@ -1842,7 +1889,7 @@ Panel {
   // Pulls everything we want about the active route's interface in one shot.
   Process {
     id: detailsProc
-    command: [root.scriptPath("details.sh")]
+    command: [root.scriptPath("details.sh"), root.cfgShowPing ? "ping" : ""]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.updateDetails(text)
@@ -2105,7 +2152,7 @@ Panel {
   // as soon as NetworkManager finishes activating a connection.
   Timer {
     id: detailsPoll
-    interval: 1500
+    interval: 3000
     repeat: true
     running: root.opened
     onTriggered: if (!detailsProc.running) detailsProc.running = true
@@ -4168,6 +4215,7 @@ Panel {
     onRunAgainRequested: root.runSpeedTest()
     onDeleteHistoryRequested: function(timestamp) { root.removeSpeedTestRecord(timestamp) }
     onClearHistoryRequested: root.clearSpeedTestHistory()
+    onCopyRequested: function(text) { root.copyToClipboard(text) }
   }
 
   Process {
@@ -4236,16 +4284,16 @@ Panel {
           if (root.cfgSpeedtestPublicIp && (root.isValidIpv4(ip) || /^[0-9a-fA-F:.]+$/.test(ip))) root.speedTestPublicIp = ip
           if (root.cfgSpeedtestProvider && obj.city) root.speedTestCity = limit(obj.city, 64)
           if (root.cfgSpeedtestProvider && obj.country) root.speedTestCountry = limit(obj.country, 16)
-          if (root.cfgSpeedtestProvider && obj.org) {
+          if (obj.org) {
             var org = limit(obj.org, 128)
-            root.speedTestProvider = org
-            root.speedTestAsn = ""
-            root.speedTestAsnPrefixes = ""
             var m = /^AS(\d+)\s*(.*)$/.exec(org)
-            if (m) {
+            if (root.cfgSpeedtestProvider) {
+              root.speedTestProvider = m && m[2] ? limit(m[2], 96) : org
+            }
+            if (root.cfgSpeedtestAsn && m) {
               root.speedTestAsn = "AS" + m[1]
-              if (m[2]) root.speedTestProvider = limit(m[2], 96)
-              if (root.cfgSpeedtestAsn) root.resolveSpeedTestAsnPrefixes(m[1])
+              root.speedTestAsnPrefixes = ""
+              root.resolveSpeedTestAsnPrefixes(m[1])
             }
           }
           return
@@ -4285,6 +4333,13 @@ Panel {
 
   Process {
     id: speedTestSaveProc
+    property string payload: ""
+    stdinEnabled: true
+    onStarted: {
+      if (payload !== "") write(payload)
+      payload = ""
+      stdinEnabled = false
+    }
   }
 
   FileView {
@@ -4304,6 +4359,13 @@ Panel {
 
   Process {
     id: configSaveProc
+    property string payload: ""
+    stdinEnabled: true
+    onStarted: {
+      if (payload !== "") write(payload)
+      payload = ""
+      stdinEnabled = false
+    }
   }
 
   FileView {
@@ -4320,6 +4382,29 @@ Panel {
 
   Process {
     id: hiddenSsidsSaveProc
+    property string payload: ""
+    stdinEnabled: true
+    onStarted: {
+      if (payload !== "") write(payload)
+      payload = ""
+      stdinEnabled = false
+    }
+  }
+
+  Process {
+    id: clipboardProc
+    property string payload: ""
+    stdinEnabled: true
+    onStarted: {
+      if (payload !== "") write(payload)
+      payload = ""
+      stdinEnabled = false
+    }
+  }
+
+  Process {
+    id: secureStateProc
+    command: [root.scriptPath("secure-state.sh")]
   }
 
   FileView {

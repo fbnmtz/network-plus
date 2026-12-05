@@ -11,11 +11,49 @@ dns="${6:-}"
 
 [ -n "$mode" ] && [ -n "$iface" ] || exit 1
 
-con=$(timeout 2s nmcli -t -f NAME,DEVICE connection show --active 2>/dev/null | head -c 4096 | awk -F: -v d="$iface" '$2==d{print $1; exit}')
+# Prefer NetworkManager's active connection name for this device: it is
+# printed unescaped and may contain characters such as `:`. Fall back to the
+# profile UUID (which never needs terse escaping) for inactive devices.
+con=$(timeout 2s nmcli -g GENERAL.CONNECTION device show "$iface" 2>/dev/null | head -c 256 | head -n1)
 if [ -z "${con:-}" ]; then
-  con=$(timeout 2s nmcli -t -f NAME,DEVICE connection show 2>/dev/null | head -c 8192 | awk -F: -v d="$iface" '$2==d{print $1; exit}')
+  con=$(timeout 2s nmcli -t -f UUID,DEVICE connection show --active 2>/dev/null | head -c 4096 | awk -F: -v d="$iface" '$2==d{print $1; exit}')
+fi
+if [ -z "${con:-}" ]; then
+  con=$(timeout 2s nmcli -t -f UUID,DEVICE connection show 2>/dev/null | head -c 8192 | awk -F: -v d="$iface" '$2==d{print $1; exit}')
 fi
 [ -n "$con" ] || exit 1
+
+is_ipv4() {
+  local addr=$1 a b c d octet
+  [[ $addr =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
+  IFS=. read -r a b c d <<<"$addr"
+  for octet in "$a" "$b" "$c" "$d"; do
+    [ "$octet" -ge 0 ] && [ "$octet" -le 255 ] || return 1
+  done
+}
+
+ipv4_to_int() {
+  local a b c d
+  IFS=. read -r a b c d <<<"$1"
+  printf '%s' "$(( (10#$a << 24) | (10#$b << 16) | (10#$c << 8) | 10#$d ))"
+}
+
+same_subnet() {
+  local addr=$1 gateway=$2 prefix=$3 mask addr_int gateway_int
+  addr_int=$(ipv4_to_int "$addr") || return 1
+  gateway_int=$(ipv4_to_int "$gateway") || return 1
+  mask=$(( (0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF ))
+  [ $(( addr_int & mask )) -eq $(( gateway_int & mask )) ]
+}
+
+validate_dns_list() {
+  local items item
+  IFS=', ' read -r -a items <<<"$1"
+  for item in "${items[@]}"; do
+    [ -n "$item" ] || continue
+    is_ipv4 "$item" || return 1
+  done
+}
 
 run_nm() {
   if [ "$(id -u)" -eq 0 ]; then
@@ -90,11 +128,14 @@ case "$mode" in
     ;;
   manual)
     [ -n "$ip" ] && [ -n "$prefix" ] || exit 1
-    printf '%s' "$ip" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || exit 1
+    is_ipv4 "$ip" || exit 1
     printf '%s' "$prefix" | grep -Eq '^[0-9]{1,2}$' || exit 1
-    [ "$prefix" -ge 0 ] && [ "$prefix" -le 32 ] || exit 1
-    if [ -n "$gateway" ]; then printf '%s' "$gateway" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || exit 1; fi
-    if [ -n "$dns" ]; then printf '%s' "$dns" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}([[:space:],]+([0-9]{1,3}\.){3}[0-9]{1,3})*$' || exit 1; fi
+    [ "$prefix" -ge 1 ] && [ "$prefix" -le 32 ] || exit 1
+    if [ -n "$gateway" ]; then
+      is_ipv4 "$gateway" || exit 1
+      same_subnet "$ip" "$gateway" "$prefix" || exit 1
+    fi
+    if [ -n "$dns" ]; then validate_dns_list "$dns" || exit 1; fi
     if [ -n "$dns" ]; then
       run_nm nmcli connection modify "$con" ipv4.method manual ipv4.addresses "$ip/$prefix" ipv4.gateway "$gateway" ipv4.dns "$dns" ipv4.ignore-auto-dns yes
     else

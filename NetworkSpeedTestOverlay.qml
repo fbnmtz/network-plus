@@ -65,13 +65,16 @@ PanelWindow {
   signal runAgainRequested()
   signal clearHistoryRequested()
   signal deleteHistoryRequested(string timestamp)
+  // The panel owns the bounded clipboard script, so the overlay only asks for
+  // the copy instead of spawning wl-copy itself.
+  signal copyRequested(string text)
 
   readonly property bool failed: error !== ""
 
   function copyText(value) {
     var text = String(value || "").trim()
     if (!text) return
-    Quickshell.execDetached(["wl-copy", text])
+    copyRequested(text)
   }
 
   function resetScale() {
