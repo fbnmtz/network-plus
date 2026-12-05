@@ -2089,7 +2089,14 @@ Panel {
         root.manualIpError = ""
         root.refresh()
       } else {
-        root.manualIpError = strings.t("network.manualIpApplyFailed")
+        var errText = String(manualIpProc.stderr.text || "").trim()
+        if (errText.indexOf("profile-apply-failed-restore-failed") !== -1) {
+          root.manualIpError = strings.t("network.manualIpRestoreFailed")
+        } else if (errText.indexOf("profile-apply-failed-restored-not-activated") !== -1) {
+          root.manualIpError = strings.t("network.manualIpRestoredNotActivated")
+        } else {
+          root.manualIpError = strings.t("network.manualIpApplyFailed")
+        }
       }
     }
   }

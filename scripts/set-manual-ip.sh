@@ -29,20 +29,61 @@ run_nm() {
   fi
 }
 
-old_method=$(timeout 2s nmcli -g ipv4.method connection show "$con" 2>/dev/null | head -c 64 | tr -d '\n' || true)
-old_addresses=$(timeout 2s nmcli -g ipv4.addresses connection show "$con" 2>/dev/null | head -c 256 | tr '\n' ',' | sed 's/,,*/,/g; s/^,//; s/,$//' || true)
-old_gateway=$(timeout 2s nmcli -g ipv4.gateway connection show "$con" 2>/dev/null | head -c 64 | tr -d '\n' || true)
-old_dns=$(timeout 2s nmcli -g ipv4.dns connection show "$con" 2>/dev/null | head -c 512 | tr '\n' ',' | sed 's/,,*/,/g; s/^,//; s/,$//' || true)
-old_ignore_auto_dns=$(timeout 2s nmcli -g ipv4.ignore-auto-dns connection show "$con" 2>/dev/null | head -c 16 | tr -d '\n' || true)
+fail() {
+  printf '%s\n' "$1" >&2
+  exit 1
+}
+
+read_field() {
+  local out status len
+  out=$(timeout 2s nmcli -g "$1" connection show "$con" 2>/dev/null)
+  status=$?
+  [ "$status" -eq 0 ] || return 1
+  len=${#out}
+  [ "$len" -le 4096 ] || return 1
+  printf '%s' "$out"
+}
+
+normalize_list() {
+  printf '%s' "$1" | tr '\n' ',' | sed 's/,,*/,/g; s/^,//; s/,$//'
+}
+
+old_method_raw=$(read_field ipv4.method) || fail profile-snapshot-failed
+old_addresses_raw=$(read_field ipv4.addresses) || fail profile-snapshot-failed
+old_gateway_raw=$(read_field ipv4.gateway) || fail profile-snapshot-failed
+old_dns_raw=$(read_field ipv4.dns) || fail profile-snapshot-failed
+old_ignore_auto_dns_raw=$(read_field ipv4.ignore-auto-dns) || fail profile-snapshot-failed
+
+old_method=$(printf '%s' "$old_method_raw" | tr -d '\n')
+old_addresses=$(normalize_list "$old_addresses_raw")
+old_gateway=$(printf '%s' "$old_gateway_raw" | tr -d '\n')
+old_dns=$(normalize_list "$old_dns_raw")
+old_ignore_auto_dns=$(printf '%s' "$old_ignore_auto_dns_raw" | tr -d '\n')
+
+[ -n "$old_method" ] || fail profile-snapshot-failed
+[ -n "$old_ignore_auto_dns" ] || fail profile-snapshot-failed
+case "$old_method" in
+  manual) [ -n "$old_addresses" ] || fail profile-snapshot-failed ;;
+  auto) ;;
+  *) ;;
+esac
 
 restore() {
-  run_nm nmcli connection modify "$con" \
-    ipv4.method "${old_method:-auto}" \
-    ipv4.addresses "${old_addresses:-}" \
-    ipv4.gateway "${old_gateway:-}" \
-    ipv4.dns "${old_dns:-}" \
-    ipv4.ignore-auto-dns "${old_ignore_auto_dns:-no}" >/dev/null 2>&1 || true
-  run_nm nmcli connection up "$con" >/dev/null 2>&1 || run_nm nmcli device reapply "$iface" >/dev/null 2>&1 || true
+  if ! run_nm nmcli connection modify "$con" \
+    ipv4.method "$old_method" \
+    ipv4.addresses "$old_addresses" \
+    ipv4.gateway "$old_gateway" \
+    ipv4.dns "$old_dns" \
+    ipv4.ignore-auto-dns "$old_ignore_auto_dns" >/dev/null 2>&1; then
+    return 1
+  fi
+  if run_nm nmcli connection up "$con" >/dev/null 2>&1; then
+    return 0
+  fi
+  if run_nm nmcli device reapply "$iface" >/dev/null 2>&1; then
+    return 0
+  fi
+  return 2
 }
 
 if [ -n "$dns" ]; then
@@ -58,6 +99,20 @@ if run_nm nmcli device reapply "$iface" >/dev/null 2>&1; then
   exit 0
 fi
 
-restore
-echo "profile-apply-failed" >&2
+if restore; then
+  rc=0
+else
+  rc=$?
+fi
+case "$rc" in
+  0)
+    printf '%s\n' "profile-apply-failed-restored" >&2
+    ;;
+  2)
+    printf '%s\n' "profile-apply-failed-restored-not-activated" >&2
+    ;;
+  *)
+    printf '%s\n' "profile-apply-failed-restore-failed" >&2
+    ;;
+esac
 exit 1

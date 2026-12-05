@@ -138,5 +138,7 @@
   "network.confirmApplyTitle": "Confirm network change",
   "network.confirmApplyBody": "Apply to connection \"%1\" (interface %2)?",
   "network.confirmApply": "Confirm apply",
-  "network.baseDepsMissing": "Missing base dependencies: %1"
+  "network.baseDepsMissing": "Missing base dependencies: %1",
+  "network.manualIpRestoreFailed": "Settings were not applied and the previous configuration could not be restored. Check your network settings.",
+  "network.manualIpRestoredNotActivated": "Settings were not activated. The previous profile was restored but may not be active."
 }

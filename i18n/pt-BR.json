@@ -138,5 +138,7 @@
   "network.confirmApplyTitle": "Confirmar alteração de rede",
   "network.confirmApplyBody": "Aplicar na conexão \"%1\" (interface %2)?",
   "network.confirmApply": "Confirmar aplicação",
-  "network.baseDepsMissing": "Dependências base ausentes: %1"
+  "network.baseDepsMissing": "Dependências base ausentes: %1",
+  "network.manualIpRestoreFailed": "As configurações não foram aplicadas e não foi possível restaurar a configuração anterior. Verifique as configurações de rede.",
+  "network.manualIpRestoredNotActivated": "As configurações não foram ativadas. O perfil anterior foi restaurado, mas pode não estar ativo."
 }
