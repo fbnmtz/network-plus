@@ -18,6 +18,9 @@ from pathlib import Path
 
 
 def state_dir() -> Path:
+    override = os.environ.get("NEXTHOP_STATE_DIR")
+    if override:
+        return Path(override)
     base = os.environ.get("XDG_STATE_HOME") or os.path.join(Path.home(), ".local", "state")
     return Path(base) / "nexthop"
 
@@ -40,6 +43,9 @@ def ensure_state_dir() -> Path:
 
 def runtime_dir() -> Path:
     """The volatile snapshots' home: the session's tmpfs, else the state dir."""
+    override = os.environ.get("NEXTHOP_RUNTIME_DIR")
+    if override:
+        return Path(override)
     base = os.environ.get("XDG_RUNTIME_DIR")
     if base and os.path.isdir(base):
         return Path(base) / "nexthop"

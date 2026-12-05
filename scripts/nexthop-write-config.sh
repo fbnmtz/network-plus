@@ -6,9 +6,15 @@ payload=$(timeout 2s cat 2>/dev/null | head -c 65536 || true)
 [ -n "$payload" ] || exit 0
 
 state_base="${XDG_STATE_HOME:-$HOME/.local/state}"
-dir="$state_base/nexthop"
+dir="$state_base/omarchy/network-plus/nexthop"
 umask 077
+if [ -L "$dir" ]; then
+  exit 1
+fi
 mkdir -p "$dir"
+if [ -L "$dir" ]; then
+  exit 1
+fi
 chmod 700 "$dir" 2>/dev/null || true
 
 tmp=$(mktemp "$dir/config.XXXXXX.json")

@@ -5,5 +5,9 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 PLUGIN_DIR=$(cd -- "$SCRIPT_DIR/.." && pwd)
 NEXTHOP_DIR="$PLUGIN_DIR/vendor/nexthop"
 export PYTHONPATH="$NEXTHOP_DIR${PYTHONPATH:+:$PYTHONPATH}"
+export NEXTHOP_STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/network-plus/nexthop"
+if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "${XDG_RUNTIME_DIR}" ]; then
+  export NEXTHOP_RUNTIME_DIR="${XDG_RUNTIME_DIR}/omarchy-network-plus-nexthop"
+fi
 cd "$NEXTHOP_DIR"
 exec python3 -m nexthopd
