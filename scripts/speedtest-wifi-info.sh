@@ -5,7 +5,7 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin
 iface="${1:-}"
 [ -n "$iface" ] || exit 0
 
-out=$(timeout 2s iw dev "$iface" link 2>/dev/null || true)
+out=$(timeout 2s iw dev "$iface" link 2>/dev/null | head -c 4096 || true)
 tx=$(printf '%s\n' "$out" | awk -F': ' '/tx bitrate/{print $2; exit}')
 freq=$(printf '%s\n' "$out" | awk -F': ' '/freq/{print $2; exit}')
 std=""

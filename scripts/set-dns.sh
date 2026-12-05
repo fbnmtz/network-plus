@@ -4,4 +4,4 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin
 
 provider="${1:-}"
 [ -n "$provider" ] || exit 1
-exec /usr/bin/omarchy-dns "$provider"
+exec timeout 120s /usr/bin/omarchy-dns "$provider" >/dev/null 2>&1

@@ -6,7 +6,7 @@ asn="${1:-}"
 asn=$(printf '%s' "$asn" | tr -cd '0-9')
 [ -n "$asn" ] || exit 0
 
-timeout 6s curl -4 -fsS --max-time 5 "https://api.bgpview.io/asn/${asn}/prefixes" 2>/dev/null | python3 -c 'import json,sys
+timeout 6s curl -4 -fsS --max-time 5 --max-filesize 524288 "https://api.bgpview.io/asn/${asn}/prefixes" 2>/dev/null | head -c 524288 | python3 -c 'import json,sys
 try:
  d=json.load(sys.stdin)
  p=d.get("data",{}).get("ipv4_prefixes",[])

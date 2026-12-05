@@ -3,7 +3,7 @@ set -uo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin
 
 fetch() {
-  timeout 4s curl -4 -fsS --max-time 4 "$1" 2>/dev/null || true
+  timeout 4s curl -4 -fsS --max-time 4 --max-filesize 256 "$1" 2>/dev/null | head -c 256 || true
 }
 
 ip=$(fetch "https://api.ipify.org")

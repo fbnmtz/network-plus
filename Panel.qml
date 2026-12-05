@@ -141,8 +141,9 @@ Panel {
   readonly property string effectiveInterface: selectedInterface || info.iface || ""
   onSelectedInterfaceChanged: handleSelectedInterfaceChanged()
   onEffectiveInterfaceChanged: {
-    refreshDnsServers()
-    refreshEgressIp(true)
+    if (cfgShowDns) refreshDnsServers()
+    root.egressIp = ""
+    root.egressIpFetchedAt = 0
   }
   readonly property var wifiDevice: findDevice(DeviceType.Wifi)
   readonly property var wifiNetworkObjects: wifiDevice && wifiDevice.networks ? wifiDevice.networks.values : []
@@ -167,6 +168,59 @@ Panel {
   property string customDnsText: ""
   property string customDnsError: ""
   property double egressIpFetchedAt: 0
+
+  property bool configOpen: false
+  property string configTab: "visibility"
+  onConfigOpenChanged: {
+    if (configOpen) {
+      configIfaceDropdownOpen = false
+      if (!configIface) configIface = effectiveInterface || ""
+      refreshConfigInterfaces()
+      refreshDeps()
+      if (!manualIpAddress && displayInfo.ip) manualIpAddress = String(displayInfo.ip)
+      if (!manualPrefix && displayInfo.prefix) manualPrefix = String(displayInfo.prefix)
+      if (!manualGateway && displayInfo.gateway) manualGateway = String(displayInfo.gateway)
+      if (!manualDns && dnsServerList.length > 0) manualDns = dnsServerList.join(",")
+    }
+  }
+  readonly property string configPath: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/omarchy/network-plus/config.json"
+  property bool cfgShowPing: true
+  property bool cfgShowRates: true
+  property bool cfgShowTransfer: true
+  property bool cfgShowIp: true
+  property bool cfgShowNetmask: true
+  property bool cfgShowGateway: true
+  property bool cfgShowInterface: true
+  property bool cfgShowMac: true
+  property bool cfgShowDns: true
+  property bool cfgShowEgressIp: true
+  property bool cfgSpeedtestPublicIp: false
+  property bool cfgSpeedtestProvider: false
+  property bool cfgSpeedtestAsn: false
+  property bool cfgSpeedtestSaveHistory: true
+  property bool confirmClearSpeedHistory: false
+  onCfgSpeedtestSaveHistoryChanged: {
+    if (!cfgSpeedtestSaveHistory && (speedTestHistory || []).length > 0) confirmClearSpeedHistory = true
+    if (cfgSpeedtestSaveHistory) confirmClearSpeedHistory = false
+  }
+  onCfgShowDnsChanged: if (cfgShowDns) refreshDnsServers()
+  onCfgShowEgressIpChanged: if (cfgShowEgressIp && cfgEgressFetchEnabled && !egressIp) refreshEgressIp(true)
+  property bool cfgEgressFetchEnabled: false
+  onCfgEgressFetchEnabledChanged: if (cfgEgressFetchEnabled && cfgShowEgressIp) refreshEgressIp(true)
+  property string manualIpAddress: ""
+  property string manualPrefix: "24"
+  property string manualGateway: ""
+  property string manualDns: ""
+  property string manualIpError: ""
+  property string ipMode: "dhcp"
+  property string configIface: ""
+  property var configInterfaces: []
+  property bool configIfaceDropdownOpen: false
+  property var depStatus: ({})
+  property bool confirmApplyOpen: false
+  property string pendingApplyMode: ""
+  property string pendingApplyIface: ""
+  property string pendingApplyConnection: ""
   // Wi-Fi band state from `omarchy-network-band`. `bandCurrent` is the band
   // the radio is actually on; `bandSelected` is the pinned choice ("auto" when
   // nothing is pinned), and the two differ whenever Auto is in effect.
@@ -317,7 +371,7 @@ Panel {
 
   function toggleNetwork() {
     if (!networkManagerAvailable) return
-    Quickshell.execDetached(["omarchy-network-wifi", Networking.wifiEnabled ? "off" : "on"])
+    Quickshell.execDetached([root.scriptPath("toggle-wifi.sh"), Networking.wifiEnabled ? "off" : "on"])
   }
 
   ShellIpc {
@@ -610,6 +664,7 @@ Panel {
   function pollActiveApSignal() {
     if (activeApSignalProc.running) return
     activeApSignalRequest = activeApSignalGeneration
+    activeApSignalProc.command = [root.scriptPath("active-ap-signal.sh"), root.wifiDevice ? String(root.wifiDevice.name || "") : ""]
     activeApSignalProc.running = true
   }
 
@@ -685,7 +740,7 @@ Panel {
     // URL: let the browser handle the redirect without trusting portal input.
     // The command pauses a Tailscale exit node and re-checks quickly until the
     // sign-in completes.
-    Quickshell.execDetached(["omarchy-network-captive-portal", Model.captivePortalUrl])
+    Quickshell.execDetached([root.scriptPath("open-captive-portal.sh"), Model.captivePortalUrl])
     close()
   }
 
@@ -720,14 +775,13 @@ Panel {
     if (scanWifi === undefined) scanWifi = false
     if (!detailsProc.running) detailsProc.running = true
     refreshExtraInterfaces()
-    refreshDnsServers()
-    refreshEgressIp()
+    if (cfgShowDns) refreshDnsServers()
     if (!dnsProc.running) {
       dnsProc.command = [root.scriptPath("dns-status.sh")]
       dnsProc.running = true
     }
     if (!bandProc.running) {
-      bandProc.command = ["omarchy-network-band"]
+      bandProc.command = [root.scriptPath("network-band.sh")]
       bandProc.running = true
     }
     // A closed panel has no nearby-network list to fill, and bare refresh()
@@ -750,6 +804,7 @@ Panel {
   }
 
   function refreshDnsServers() {
+    if (!cfgShowDns) { dnsServerList = []; pendingDnsServersIface = ""; return }
     var iface = effectiveInterface || ""
     if (!iface) {
       dnsServerList = []
@@ -767,10 +822,25 @@ Panel {
   }
 
   function refreshEgressIp(force) {
+    if (!cfgEgressFetchEnabled || !cfgShowEgressIp) return
     if (egressIpProc.running) return
     var now = Date.now()
     if (!force && egressIpFetchedAt > 0 && (now - egressIpFetchedAt) < 120000 && egressIp !== "") return
     egressIpProc.running = true
+  }
+
+  function refreshConfigInterfaces() {
+    if (configInterfacesProc.running) return
+    configInterfacesProc.running = true
+  }
+
+  function refreshDeps() {
+    if (depsProc.running) return
+    depsProc.running = true
+  }
+
+  function depMissing(name) {
+    return depStatus && depStatus[name] === false
   }
 
   function isValidIpv4(addr) {
@@ -818,6 +888,108 @@ Panel {
     root.pendingDnsProvider = "Custom"
     actionProc.command = [root.scriptPath("set-custom-dns.sh"), servers]
     actionProc.running = true
+  }
+
+  function isValidIpv4List(raw) {
+    var parts = String(raw || "").trim().split(/[,\s]+/).filter(function(s) { return s.length > 0 })
+    if (parts.length === 0) return false
+    for (var i = 0; i < parts.length; i++) {
+      if (!isValidIpv4(parts[i])) return false
+    }
+    return true
+  }
+
+  function normalizeIpv4List(raw) {
+    return String(raw || "").trim().split(/[,\s]+/).filter(function(s) { return s.length > 0 }).join(",")
+  }
+
+  function ipv4ToInt(ip) {
+    var p = String(ip || "").trim().split(".")
+    if (p.length !== 4) return null
+    var n = 0
+    for (var i = 0; i < 4; i++) {
+      var v = parseInt(p[i], 10)
+      if (!isFinite(v) || v < 0 || v > 255) return null
+      n = ((n * 256) + v) >>> 0
+    }
+    return n >>> 0
+  }
+
+  function prefixToMask(prefix) {
+    var p = parseInt(prefix, 10)
+    if (!isFinite(p) || p < 0 || p > 32) return null
+    if (p === 0) return 0
+    return (0xFFFFFFFF << (32 - p)) >>> 0
+  }
+
+  function sameSubnet(ip, gateway, prefix) {
+    var a = ipv4ToInt(ip)
+    var b = ipv4ToInt(gateway)
+    var m = prefixToMask(prefix)
+    if (a === null || b === null || m === null) return false
+    return ((a & m) >>> 0) === ((b & m) >>> 0)
+  }
+
+  function validateManualNetwork(ip, prefix, gateway, dns) {
+    if (!isValidIpv4(ip)) return strings.t("network.manualIpInvalid")
+    var p = parseInt(prefix, 10)
+    if (!isFinite(p) || p < 1 || p > 32) return strings.t("network.manualIpInvalid")
+    if (gateway && !isValidIpv4(gateway)) return strings.t("network.manualIpInvalid")
+    if (gateway && !sameSubnet(ip, gateway, p)) return strings.t("network.gatewaySubnetInvalid")
+    if (dns && !isValidIpv4List(dns)) return strings.t("network.manualIpInvalid")
+    return ""
+  }
+
+  function requestApplyNetworkMode() {
+    var iface = configIface || effectiveInterface || ""
+    manualIpError = ""
+    confirmApplyOpen = false
+    if (!iface) { manualIpError = strings.t("network.manualIpInvalid"); return }
+    if (configInterfaces.length > 0) {
+      var okIface = false
+      for (var i = 0; i < configInterfaces.length; i++) if (configInterfaces[i].name === iface) { okIface = true; break }
+      if (!okIface) { manualIpError = strings.t("network.manualIpInvalid"); return }
+    }
+
+    if (ipMode === "manual") {
+      var ip = String(manualIpAddress || "").trim()
+      var prefix = String(manualPrefix || "").trim()
+      var gateway = String(manualGateway || "").trim()
+      var dns = String(manualDns || "").trim()
+      var err = validateManualNetwork(ip, prefix, gateway, dns)
+      if (err) { manualIpError = err; return }
+    }
+
+    if (connectionNameProc.running) return
+    connectionNameProc.iface = iface
+    connectionNameProc.mode = ipMode
+    connectionNameProc.command = [root.scriptPath("connection-for-interface.sh"), iface]
+    connectionNameProc.running = true
+  }
+
+  function applyNetworkModeConfirmed() {
+    var iface = pendingApplyIface || configIface || effectiveInterface || ""
+    var mode = pendingApplyMode || ipMode
+    manualIpError = ""
+    confirmApplyOpen = false
+    if (!iface) { manualIpError = strings.t("network.manualIpInvalid"); return }
+
+    if (mode === "dhcp") {
+      manualIpProc.command = [root.scriptPath("set-ip-mode.sh"), "dhcp", iface, "", "", "", ""]
+      manualIpProc.running = true
+      return
+    }
+
+    var ip = String(manualIpAddress || "").trim()
+    var prefix = String(manualPrefix || "").trim()
+    var gateway = String(manualGateway || "").trim()
+    var dns = String(manualDns || "").trim()
+    var err = validateManualNetwork(ip, prefix, gateway, dns)
+    if (err) { manualIpError = err; return }
+    var p = parseInt(prefix, 10)
+
+    manualIpProc.command = [root.scriptPath("set-ip-mode.sh"), "manual", iface, ip, String(p), gateway, dns ? normalizeIpv4List(dns) : ""]
+    manualIpProc.running = true
   }
 
   function updateExtraInterfaces(raw) {
@@ -880,26 +1052,7 @@ Panel {
 
   function fetchSelectedInterfaceInfo() {
     if (!selectedInterface || selectedInterfaceProc.running) return
-    var iface = selectedInterface
-    var cmd = "iface=\"$1\"; "
-      + "ipaddr=$(ip -j addr show dev \"$iface\" 2>/dev/null | jq -r '.[0].addr_info[]? | select(.family==\"inet\") | \"\\(.local)\\t\\(.prefixlen)\"' | head -n1); "
-      + "iponly=$(printf '%s' \"$ipaddr\" | cut -f1); prefix=$(printf '%s' \"$ipaddr\" | cut -f2); "
-      + "gw=$(ip -j route show dev \"$iface\" default 2>/dev/null | jq -r '.[0].gateway // empty' | head -n1); "
-      + "mac=$(cat /sys/class/net/$iface/address 2>/dev/null || true); "
-      + "type=$(nmcli -t -f DEVICE,TYPE device status 2>/dev/null | awk -F: -v d=\"$iface\" '$1==d{print $2; exit}'); "
-      + "state=$(nmcli -t -f DEVICE,STATE device status 2>/dev/null | awk -F: -v d=\"$iface\" '$1==d{print $2; exit}'); "
-      + "rx=$(cat /sys/class/net/$iface/statistics/rx_bytes 2>/dev/null || true); "
-      + "tx=$(cat /sys/class/net/$iface/statistics/tx_bytes 2>/dev/null || true); "
-      + "printf 'iface\\t%s\\n' \"$iface\"; "
-      + "[ -n \"$iponly\" ] && printf 'ip\\t%s\\n' \"$iponly\"; "
-      + "[ -n \"$prefix\" ] && printf 'prefix\\t%s\\n' \"$prefix\"; "
-      + "[ -n \"$gw\" ] && printf 'gateway\\t%s\\n' \"$gw\"; "
-      + "[ -n \"$mac\" ] && printf 'mac\\t%s\\n' \"$mac\"; "
-      + "[ -n \"$type\" ] && printf 'type\\t%s\\n' \"$type\"; "
-      + "[ -n \"$state\" ] && printf 'state\\t%s\\n' \"$state\"; "
-      + "[ -n \"$rx\" ] && printf 'rx_bytes\\t%s\\n' \"$rx\"; "
-      + "[ -n \"$tx\" ] && printf 'tx_bytes\\t%s\\n' \"$tx\""
-    selectedInterfaceProc.command = ["bash", "-c", cmd, "bash", iface]
+    selectedInterfaceProc.command = [root.scriptPath("interface-details.sh"), selectedInterface]
     selectedInterfaceProc.running = false
     selectedInterfaceProc.running = true
   }
@@ -1002,13 +1155,60 @@ Panel {
   }
 
   function saveHiddenSsids() {
-    var dir = hiddenSsidsPath.substring(0, hiddenSsidsPath.lastIndexOf("/"))
-    hiddenSsidsSaveProc.command = ["bash", "-c", "mkdir -p \"$1\" && printf '%s\\n' \"$2\" > \"$3\"", "bash", dir, JSON.stringify(hiddenSsids || []), hiddenSsidsPath]
+    hiddenSsidsSaveProc.command = [root.scriptPath("write-state-file.sh"), hiddenSsidsPath, JSON.stringify(hiddenSsids || [])]
     hiddenSsidsSaveProc.running = true
   }
 
   function loadHiddenSsids() {
     hiddenSsidsFile.reload()
+  }
+
+  function configObject() {
+    return {
+      showPing: cfgShowPing,
+      showRates: cfgShowRates,
+      showTransfer: cfgShowTransfer,
+      showIp: cfgShowIp,
+      showNetmask: cfgShowNetmask,
+      showGateway: cfgShowGateway,
+      showInterface: cfgShowInterface,
+      showMac: cfgShowMac,
+      showDns: cfgShowDns,
+      showEgressIp: cfgShowEgressIp,
+      egressFetchEnabled: cfgEgressFetchEnabled,
+      speedtestPublicIp: cfgSpeedtestPublicIp,
+      speedtestProvider: cfgSpeedtestProvider,
+      speedtestAsn: cfgSpeedtestAsn,
+      speedtestSaveHistory: cfgSpeedtestSaveHistory
+    }
+  }
+
+  function applyConfig(obj) {
+    var c = obj || {}
+    if (typeof c.showPing === "boolean") cfgShowPing = c.showPing
+    if (typeof c.showRates === "boolean") cfgShowRates = c.showRates
+    if (typeof c.showTransfer === "boolean") cfgShowTransfer = c.showTransfer
+    if (typeof c.showIp === "boolean") cfgShowIp = c.showIp
+    if (typeof c.showNetmask === "boolean") cfgShowNetmask = c.showNetmask
+    if (typeof c.showGateway === "boolean") cfgShowGateway = c.showGateway
+    if (typeof c.showInterface === "boolean") cfgShowInterface = c.showInterface
+    if (typeof c.showMac === "boolean") cfgShowMac = c.showMac
+    if (typeof c.showDns === "boolean") cfgShowDns = c.showDns
+    if (typeof c.showEgressIp === "boolean") cfgShowEgressIp = c.showEgressIp
+    if (typeof c.egressFetchEnabled === "boolean") cfgEgressFetchEnabled = c.egressFetchEnabled
+    if (typeof c.speedtestPublicIp === "boolean") cfgSpeedtestPublicIp = c.speedtestPublicIp
+    if (typeof c.speedtestProvider === "boolean") cfgSpeedtestProvider = c.speedtestProvider
+    if (typeof c.speedtestAsn === "boolean") cfgSpeedtestAsn = c.speedtestAsn
+    if (typeof c.speedtestSaveHistory === "boolean") cfgSpeedtestSaveHistory = c.speedtestSaveHistory
+  }
+
+  function saveConfig() {
+    configSaveProc.command = [root.scriptPath("write-state-file.sh"), configPath, JSON.stringify(configObject())]
+    configSaveProc.running = true
+  }
+
+  function loadConfig() {
+    configFile.reload()
   }
 
   function syncWifiNetworks() {
@@ -1085,7 +1285,7 @@ Panel {
     if (!band || actionProc.running) return
 
     root.pendingBand = band
-    actionProc.command = ["omarchy-network-wifi", "band", band]
+    actionProc.command = [root.scriptPath("set-network-band.sh"), band]
     actionProc.running = true
   }
 
@@ -1153,7 +1353,7 @@ Panel {
     speedTestExpectedStop = false
     speedTestPhase = nextPhase
     speedTestStderr = ""
-    speedTestProc.command = ["omarchy-network-speedtest", nextPhase]
+    speedTestProc.command = [root.scriptPath("speedtest-run.sh"), nextPhase]
     speedTestProc.running = true
     speedTestPhaseTimer.restart()
   }
@@ -1317,10 +1517,20 @@ Panel {
     speedTestHistoryFile.reload()
   }
 
-  function saveSpeedTestHistory() {
-    var dir = speedTestHistoryPath.substring(0, speedTestHistoryPath.lastIndexOf("/"))
-    speedTestSaveProc.command = ["bash", "-c", "mkdir -p \"$1\" && printf '%s\\n' \"$2\" > \"$3\"", "bash", dir, JSON.stringify(speedTestHistory || []), speedTestHistoryPath]
+  function persistSpeedTestHistory() {
+    speedTestSaveProc.command = [root.scriptPath("write-state-file.sh"), speedTestHistoryPath, JSON.stringify(speedTestHistory || [])]
     speedTestSaveProc.running = true
+  }
+
+  function saveSpeedTestHistory() {
+    if (!cfgSpeedtestSaveHistory) return
+    persistSpeedTestHistory()
+  }
+
+  function clearSpeedTestHistory() {
+    speedTestHistory = []
+    confirmClearSpeedHistory = false
+    persistSpeedTestHistory()
   }
 
   function removeSpeedTestRecord(timestamp) {
@@ -1335,6 +1545,9 @@ Panel {
   }
 
   function resolveSpeedTestPublicIp() {
+    if (!cfgSpeedtestPublicIp && !cfgSpeedtestProvider) return
+    var mode = cfgSpeedtestProvider ? "full" : "ip"
+    speedTestPublicIpProc.command = [root.scriptPath("speedtest-public-ip.sh"), mode]
     speedTestPublicIpProc.running = false
     speedTestPublicIpProc.running = true
   }
@@ -1352,7 +1565,7 @@ Panel {
 
   function resolveSpeedTestAsnPrefixes(asnNumber) {
     var asn = String(asnNumber || "").replace(/^AS/i, "").replace(/[^0-9]/g, "").trim()
-    if (!asn) {
+    if (!root.cfgSpeedtestAsn || !asn) {
       speedTestAsnPrefixes = ""
       return
     }
@@ -1490,7 +1703,7 @@ Panel {
   }
 
   function wifiConnectCommand(ssid, extraArgs) {
-    var cmd = ["omarchy-network-wifi", "connect"]
+    var cmd = [root.scriptPath("wifi.sh"), "connect"]
     if (extraArgs) {
       for (var i = 0; i < extraArgs.length; i++) cmd.push(extraArgs[i])
     }
@@ -1595,8 +1808,8 @@ Panel {
   function disconnect(network) {
     runNetworkAction("disconnect", network || connectedWifiNetwork, function(net) {
       var cmd = wifiDevice && wifiDevice.name
-        ? ["omarchy-network-wifi", "disconnect", "--", wifiDevice.name]
-        : ["omarchy-network-wifi", "disconnect"]
+        ? [root.scriptPath("wifi.sh"), "disconnect", "--", wifiDevice.name]
+        : [root.scriptPath("wifi.sh"), "disconnect"]
       runWifiCli(net.name || "", cmd)
     })
   }
@@ -1612,7 +1825,7 @@ Panel {
 
   function forget(net) {
     runNetworkAction("forget", net ? networkForSsid(net.ssid) : null, function(network) {
-      runWifiCli(network.name || "", ["omarchy-network-wifi", "forget", "--ssid", "--", network.name])
+      runWifiCli(network.name || "", [root.scriptPath("wifi.sh"), "forget", "--ssid", "--", network.name])
     })
   }
 
@@ -1623,6 +1836,7 @@ Panel {
     refresh()
     loadSpeedTestHistory()
     loadHiddenSsids()
+    loadConfig()
   }
 
   // Pulls everything we want about the active route's interface in one shot.
@@ -1652,11 +1866,72 @@ Panel {
     }
   }
 
+  Process {
+    id: configInterfacesProc
+    command: [root.scriptPath("config-interfaces.sh")]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var lines = String(text || "").trim().split(/\r?\n/)
+        var list = []
+        for (var i = 0; i < lines.length; i++) {
+          var parts = lines[i].split(":")
+          if (parts.length < 2) continue
+          var name = (parts[0] || "").trim()
+          var type = (parts[1] || "").trim()
+          var state = (parts.slice(2).join(":") || "").trim()
+          if (!name) continue
+          list.push({ name: name, type: type, state: state })
+        }
+        root.configInterfaces = list
+        var found = false
+        for (var k = 0; k < list.length; k++) { if (list[k].name === root.configIface) { found = true; break } }
+        if ((!root.configIface || !found) && list.length > 0) {
+          var prefer = root.effectiveInterface || ""
+          var prefFound = false
+          for (var m = 0; m < list.length; m++) { if (list[m].name === prefer) { prefFound = true; break } }
+          root.configIface = prefFound ? prefer : list[0].name
+        }
+      }
+    }
+  }
+
+  Process {
+    id: depsProc
+    command: [root.scriptPath("check-deps.sh")]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var lines = String(text || "").trim().split(/\r?\n/)
+        var st = {}
+        for (var i = 0; i < lines.length; i++) {
+          var p = lines[i].split("\t")
+          if (p.length >= 2) st[p[0].trim()] = p[1].trim() === "1"
+        }
+        root.depStatus = st
+      }
+    }
+  }
+
+  Process {
+    id: connectionNameProc
+    property string iface: ""
+    property string mode: ""
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.pendingApplyConnection = String(text || "").trim()
+        root.pendingApplyIface = connectionNameProc.iface
+        root.pendingApplyMode = connectionNameProc.mode
+        root.confirmApplyOpen = true
+      }
+    }
+  }
+
   // Reads the in-use access point's strength without triggering a scan, for
   // the connected network that has none of its own (see signalStrength).
   Process {
     id: activeApSignalProc
-    command: ["nmcli", "-t", "-f", "IN-USE,SIGNAL", "device", "wifi", "list", "ifname", root.wifiDevice ? root.wifiDevice.name : "", "--rescan", "no"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.finishActiveApSignal(text)
@@ -1696,7 +1971,7 @@ Panel {
     interval: 1500
     repeat: false
     onTriggered: {
-      root.refreshDnsServers()
+      if (root.cfgShowDns) root.refreshDnsServers()
       if (!dnsProc.running) {
         dnsProc.command = [root.scriptPath("dns-status.sh")]
         dnsProc.running = true
@@ -1767,7 +2042,7 @@ Panel {
     running: root.opened
     onTriggered: {
       if (bandProc.running) return
-      bandProc.command = ["omarchy-network-band"]
+      bandProc.command = [root.scriptPath("network-band.sh")]
       bandProc.running = true
     }
   }
@@ -1786,7 +2061,7 @@ Panel {
             root.customDnsText = ""
             root.customDnsError = ""
           }
-          root.refreshDnsServers()
+          if (root.cfgShowDns) root.refreshDnsServers()
           dnsRefreshTimer.restart()
         } else if (root.pendingDnsProvider === "Custom") {
           root.customDnsError = strings.t("network.dnsCustomApplyFailed")
@@ -1801,6 +2076,20 @@ Panel {
         // The panel stayed open through the reconnect, so pull fresh state now
         // instead of leaving stale readings until the next poll tick.
         root.refresh()
+      }
+    }
+  }
+
+  Process {
+    id: manualIpProc
+    stdout: StdioCollector { waitForEnd: true }
+    stderr: StdioCollector { waitForEnd: true }
+    onExited: function(exitCode) {
+      if (exitCode === 0) {
+        root.manualIpError = ""
+        root.refresh()
+      } else {
+        root.manualIpError = strings.t("network.manualIpApplyFailed")
       }
     }
   }
@@ -2099,6 +2388,17 @@ Panel {
             onClicked: root.summonSpeedTest()
           }
 
+          PanelActionButton {
+            id: configAction
+            iconText: "󰒓"
+            tooltipText: strings.t("network.settings")
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            fontSize: Style.font.subtitle * 1.5
+            Layout.alignment: Qt.AlignVCenter
+            onClicked: root.configOpen = !root.configOpen
+          }
+
           ToggleSwitch {
             id: powerSwitch
             visible: root.canToggleWifi
@@ -2185,7 +2485,7 @@ Panel {
       Item {
         id: ifaceSelector
         width: parent.width
-        visible: root.availableInterfaces.length > 1
+        visible: root.availableInterfaces.length > 1 && !root.configOpen
         implicitHeight: useDropdown ? ifaceDropdown.implicitHeight : ifaceButtonsRow.implicitHeight
 
         readonly property bool useDropdown: ifaceButtonsRow.implicitWidth > width && width > 0
@@ -2285,9 +2585,451 @@ Panel {
         }
       }
 
+      PanelSeparator {
+        visible: root.configOpen
+        foreground: root.bar.foreground
+      }
+
+      Column {
+        visible: root.configOpen
+        width: parent.width
+        spacing: Style.space(8)
+
+        PanelSectionHeader {
+          text: strings.t("network.settings")
+          foreground: root.bar.foreground
+          fontFamily: root.bar.fontFamily
+        }
+
+        Text {
+          visible: root.depMissing("nmcli") || root.depMissing("ip") || root.depMissing("jq")
+          textFormat: Text.PlainText
+          text: strings.t("network.baseDepsMissing").arg([root.depMissing("nmcli") ? "nmcli" : "", root.depMissing("ip") ? "ip" : "", root.depMissing("jq") ? "jq" : ""].filter(function(x){return !!x}).join(", "))
+          color: root.bar.urgent
+          opacity: 0.9
+          font.family: root.bar.fontFamily
+          font.pixelSize: Style.font.caption
+          wrapMode: Text.Wrap
+          width: parent.width
+        }
+
+        RowLayout {
+          width: parent.width
+          spacing: Style.space(6)
+
+          Button {
+            text: strings.t("network.visibleInfo")
+            bordered: true
+            active: root.configTab === "visibility"
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            fontSize: Style.font.caption
+            horizontalPadding: Style.space(10)
+            verticalPadding: Style.space(4)
+            onClicked: root.configTab = "visibility"
+          }
+          Button {
+            text: strings.t("network.networkConfig")
+            bordered: true
+            active: root.configTab === "network"
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            fontSize: Style.font.caption
+            horizontalPadding: Style.space(10)
+            verticalPadding: Style.space(4)
+            onClicked: root.configTab = "network"
+          }
+          Button {
+            text: strings.t("network.speedTestPrivacy")
+            bordered: true
+            active: root.configTab === "speedtest"
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            fontSize: Style.font.caption
+            horizontalPadding: Style.space(10)
+            verticalPadding: Style.space(4)
+            onClicked: root.configTab = "speedtest"
+          }
+
+          Item { Layout.fillWidth: true }
+
+          PanelActionButton {
+            iconText: "󰅖"
+            tooltipText: strings.t("network.closeConfig")
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            fontSize: Style.font.subtitle
+            Layout.alignment: Qt.AlignVCenter
+            onClicked: root.configOpen = false
+          }
+        }
+
+        Column {
+          visible: root.configTab === "visibility"
+          width: parent.width
+          spacing: Style.space(6)
+
+          ConfigToggleRow { label: strings.t("network.ping") + " / " + strings.t("network.packetLoss"); checked: root.cfgShowPing; onToggled: { root.cfgShowPing = !root.cfgShowPing; root.saveConfig() } }
+          ConfigToggleRow { label: strings.t("network.receiving") + " / " + strings.t("network.sending"); checked: root.cfgShowRates; onToggled: { root.cfgShowRates = !root.cfgShowRates; root.saveConfig() } }
+          ConfigToggleRow { label: strings.t("network.downloaded") + " / " + strings.t("network.uploaded"); checked: root.cfgShowTransfer; onToggled: { root.cfgShowTransfer = !root.cfgShowTransfer; root.saveConfig() } }
+          ConfigToggleRow { label: strings.t("network.ipAddress") + " / " + strings.t("network.netmask"); checked: root.cfgShowIp; onToggled: { root.cfgShowIp = !root.cfgShowIp; root.cfgShowNetmask = root.cfgShowIp; root.saveConfig() } }
+          ConfigToggleRow { label: strings.t("network.gateway"); checked: root.cfgShowGateway; onToggled: { root.cfgShowGateway = !root.cfgShowGateway; root.saveConfig() } }
+          ConfigToggleRow { label: strings.t("network.interface") + " / " + strings.t("network.macAddress"); checked: root.cfgShowInterface; onToggled: { root.cfgShowInterface = !root.cfgShowInterface; root.cfgShowMac = root.cfgShowInterface; root.saveConfig() } }
+          ConfigToggleRow { label: strings.t("network.dns"); checked: root.cfgShowDns; onToggled: { root.cfgShowDns = !root.cfgShowDns; root.saveConfig() } }
+          ConfigToggleRow { label: strings.t("network.egressIp"); checked: root.cfgShowEgressIp; onToggled: { root.cfgShowEgressIp = !root.cfgShowEgressIp; root.saveConfig() } }
+        }
+
+        Column {
+          visible: root.configTab === "network"
+          width: parent.width
+          spacing: Style.space(10)
+
+          
+
+          PanelSeparator { foreground: root.bar.foreground }
+
+          ConfigToggleRow {
+            label: strings.t("network.publicIpLookup")
+            checked: root.cfgEgressFetchEnabled
+            onToggled: { root.cfgEgressFetchEnabled = !root.cfgEgressFetchEnabled; root.saveConfig() }
+          }
+
+          Button {
+            visible: root.cfgEgressFetchEnabled
+            width: parent.width
+            text: strings.t("network.egressIpFetch")
+            bordered: true
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            fontSize: Style.font.caption
+            horizontalPadding: Style.space(10)
+            verticalPadding: Style.space(4)
+            onClicked: root.refreshEgressIp(true)
+          }
+
+          PanelSeparator { foreground: root.bar.foreground }
+
+          Text {
+            textFormat: Text.PlainText
+            text: strings.t("network.configInterface")
+            color: root.bar.foreground
+            opacity: 0.75
+            font.family: root.bar.fontFamily
+            font.pixelSize: Style.font.caption
+            font.bold: true
+          }
+
+          Button {
+            width: parent.width
+            text: (root.configIface || "--") + (root.configIfaceDropdownOpen ? "  ▴" : "  ▾")
+            iconText: "󰛳"
+            bordered: true
+            active: true
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            fontSize: Style.font.caption
+            horizontalPadding: Style.space(10)
+            verticalPadding: Style.space(6)
+            onClicked: {
+              root.configIfaceDropdownOpen = !root.configIfaceDropdownOpen
+              if (root.configIfaceDropdownOpen) root.refreshConfigInterfaces()
+            }
+          }
+
+          Column {
+            width: parent.width
+            visible: root.configIfaceDropdownOpen
+            spacing: Style.space(2)
+
+            Repeater {
+              model: root.configInterfaces
+              delegate: Button {
+                required property var modelData
+                readonly property bool selected: root.configIface === modelData.name
+                width: parent ? parent.width : 0
+                text: modelData.name + (modelData.state ? " (" + modelData.state + ")" : "")
+                iconText: "󰛳"
+                bordered: true
+                active: selected
+                foreground: root.bar.foreground
+                fontFamily: root.bar.fontFamily
+                fontSize: Style.font.caption
+                horizontalPadding: Style.space(10)
+                verticalPadding: Style.space(4)
+                onClicked: {
+                  root.configIface = modelData.name
+                  root.configIfaceDropdownOpen = false
+                }
+              }
+            }
+          }
+          
+          Text {
+            textFormat: Text.PlainText
+            text: strings.t("network.manualIpTitle")
+            color: root.bar.foreground
+            opacity: 0.75
+            font.family: root.bar.fontFamily
+            font.pixelSize: Style.font.caption
+            font.bold: true
+          }
+
+          RowLayout {
+            width: parent.width
+            spacing: Style.space(6)
+
+            Button {
+              Layout.fillWidth: true
+              text: strings.t("network.modeDhcp")
+              bordered: true
+              active: root.ipMode === "dhcp"
+              foreground: root.bar.foreground
+              fontFamily: root.bar.fontFamily
+              fontSize: Style.font.caption
+              horizontalPadding: Style.space(10)
+              verticalPadding: Style.space(4)
+              onClicked: root.ipMode = "dhcp"
+            }
+            Button {
+              Layout.fillWidth: true
+              text: strings.t("network.modeManual")
+              bordered: true
+              active: root.ipMode === "manual"
+              foreground: root.bar.foreground
+              fontFamily: root.bar.fontFamily
+              fontSize: Style.font.caption
+              horizontalPadding: Style.space(10)
+              verticalPadding: Style.space(4)
+              onClicked: root.ipMode = "manual"
+            }
+          }
+
+          GridLayout {
+            visible: root.ipMode === "manual"
+            width: parent.width
+            columns: 2
+            columnSpacing: Style.space(8)
+            rowSpacing: Style.space(6)
+
+            InfoLabel { text: strings.t("network.manualIpAddress") }
+            TextField {
+              Layout.fillWidth: true
+              placeholderText: "192.168.1.10"
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+              foreground: root.bar.foreground
+              horizontalPadding: Style.spacing.controlGap
+              verticalPadding: Style.spacing.controlPaddingY
+              text: root.manualIpAddress
+              onTextChanged: if (text !== root.manualIpAddress) root.manualIpAddress = text
+            }
+
+            InfoLabel { text: strings.t("network.manualPrefix") }
+            TextField {
+              Layout.fillWidth: true
+              placeholderText: "24"
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+              foreground: root.bar.foreground
+              horizontalPadding: Style.spacing.controlGap
+              verticalPadding: Style.spacing.controlPaddingY
+              text: root.manualPrefix
+              onTextChanged: if (text !== root.manualPrefix) root.manualPrefix = text
+            }
+
+            InfoLabel { text: strings.t("network.manualGateway") }
+            TextField {
+              Layout.fillWidth: true
+              placeholderText: "192.168.1.1"
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+              foreground: root.bar.foreground
+              horizontalPadding: Style.spacing.controlGap
+              verticalPadding: Style.spacing.controlPaddingY
+              text: root.manualGateway
+              onTextChanged: if (text !== root.manualGateway) root.manualGateway = text
+            }
+
+            InfoLabel { text: strings.t("network.manualDns") }
+            TextField {
+              Layout.fillWidth: true
+              placeholderText: "1.1.1.1,8.8.8.8"
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+              foreground: root.bar.foreground
+              horizontalPadding: Style.spacing.controlGap
+              verticalPadding: Style.spacing.controlPaddingY
+              text: root.manualDns
+              onTextChanged: if (text !== root.manualDns) root.manualDns = text
+            }
+          }
+
+          Text {
+            visible: root.manualIpError !== ""
+            text: root.manualIpError
+            textFormat: Text.PlainText
+            color: root.bar.urgent
+            font.family: root.bar.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.Wrap
+            width: parent.width
+          }
+
+          Text {
+            textFormat: Text.PlainText
+            text: strings.t("network.applyTarget").arg(root.configIface || root.effectiveInterface || "--")
+            color: root.bar.foreground
+            opacity: 0.7
+            font.family: root.bar.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.Wrap
+            width: parent.width
+          }
+
+          Button {
+            width: parent.width
+            text: root.ipMode === "dhcp" ? strings.t("network.applyDhcp") : strings.t("network.manualIpApply")
+            bordered: true
+            active: true
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            fontSize: Style.font.caption
+            horizontalPadding: Style.space(10)
+            verticalPadding: Style.space(6)
+            onClicked: root.requestApplyNetworkMode()
+          }
+
+          Column {
+            visible: root.confirmApplyOpen
+            width: parent.width
+            spacing: Style.space(6)
+
+            Text {
+              textFormat: Text.PlainText
+              text: strings.t("network.confirmApplyTitle")
+              color: root.bar.foreground
+              font.family: root.bar.fontFamily
+              font.pixelSize: Style.font.caption
+              font.bold: true
+              wrapMode: Text.Wrap
+              width: parent.width
+            }
+            Text {
+              textFormat: Text.PlainText
+              text: strings.t("network.confirmApplyBody").arg(root.pendingApplyConnection || "--").arg(root.pendingApplyIface || "--")
+              color: root.bar.foreground
+              opacity: 0.85
+              font.family: root.bar.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.Wrap
+              width: parent.width
+            }
+            Row {
+              width: parent.width
+              spacing: Style.space(6)
+              Button {
+                text: strings.t("network.confirmApply")
+                bordered: true
+                active: true
+                foreground: root.bar.foreground
+                fontFamily: root.bar.fontFamily
+                fontSize: Style.font.caption
+                horizontalPadding: Style.space(10)
+                verticalPadding: Style.space(4)
+                onClicked: root.applyNetworkModeConfirmed()
+              }
+              Button {
+                text: strings.t("common.cancel")
+                bordered: true
+                foreground: root.bar.foreground
+                fontFamily: root.bar.fontFamily
+                fontSize: Style.font.caption
+                horizontalPadding: Style.space(10)
+                verticalPadding: Style.space(4)
+                onClicked: root.confirmApplyOpen = false
+              }
+            }
+          }
+        }
+
+        Column {
+          visible: root.configTab === "speedtest"
+          width: parent.width
+          spacing: Style.space(6)
+
+          Text {
+            visible: root.depMissing("curl") || root.depMissing("python3")
+            textFormat: Text.PlainText
+            text: strings.t("network.missingDeps").arg([root.depMissing("curl") ? "curl" : "", root.depMissing("python3") ? "python3" : ""].filter(function(x){return !!x}).join(", "))
+            color: root.bar.urgent
+            opacity: 0.9
+            font.family: root.bar.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.Wrap
+            width: parent.width
+          }
+
+          ConfigToggleRow { label: strings.t("network.speedtestCollectPublicIp"); checked: root.cfgSpeedtestPublicIp; onToggled: { root.cfgSpeedtestPublicIp = !root.cfgSpeedtestPublicIp; root.saveConfig() } }
+          ConfigToggleRow { label: strings.t("network.speedtestCollectProvider"); checked: root.cfgSpeedtestProvider; onToggled: { root.cfgSpeedtestProvider = !root.cfgSpeedtestProvider; root.saveConfig() } }
+          ConfigToggleRow { label: strings.t("network.speedtestCollectAsn"); checked: root.cfgSpeedtestAsn; onToggled: { root.cfgSpeedtestAsn = !root.cfgSpeedtestAsn; root.saveConfig() } }
+
+          Text {
+            visible: root.cfgSpeedtestPublicIp || root.cfgSpeedtestProvider || root.cfgSpeedtestAsn
+            textFormat: Text.PlainText
+            text: strings.t("network.externalLookupWarning")
+            color: root.bar.urgent
+            opacity: 0.9
+            font.family: root.bar.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.Wrap
+            width: parent.width
+          }
+
+          ConfigToggleRow { label: strings.t("network.speedtestSaveHistoryLabel"); checked: root.cfgSpeedtestSaveHistory; onToggled: { root.cfgSpeedtestSaveHistory = !root.cfgSpeedtestSaveHistory; root.saveConfig() } }
+
+          Row {
+            visible: root.confirmClearSpeedHistory
+            width: parent.width
+            spacing: Style.space(8)
+
+            Text {
+              Layout.fillWidth: true
+              width: parent.width * 0.6
+              textFormat: Text.PlainText
+              text: strings.t("network.clearHistoryPrompt")
+              color: root.bar.foreground
+              font.family: root.bar.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.Wrap
+            }
+            Button {
+              text: strings.t("network.clearNow")
+              bordered: true
+              active: true
+              foreground: root.bar.foreground
+              fontFamily: root.bar.fontFamily
+              fontSize: Style.font.caption
+              horizontalPadding: Style.space(10)
+              verticalPadding: Style.space(4)
+              onClicked: root.clearSpeedTestHistory()
+            }
+            Button {
+              text: strings.t("common.cancel")
+              bordered: true
+              foreground: root.bar.foreground
+              fontFamily: root.bar.fontFamily
+              fontSize: Style.font.caption
+              horizontalPadding: Style.space(10)
+              verticalPadding: Style.space(4)
+              onClicked: root.confirmClearSpeedHistory = false
+            }
+          }
+        }
+      }
+
       Button {
         id: portalAction
-        visible: root.hasCaptivePortal
+        visible: root.hasCaptivePortal && !root.configOpen
         width: parent.width
         text: strings.t("network.openCaptivePortal")
         iconText: "󰏌"
@@ -2311,7 +3053,7 @@ Panel {
         // Held while connected but before the details poll has answered
         // (just opened, or a switch that has just landed) as well as through
         // a switch, so the grid never drops out for a beat and comes back.
-        visible: !!root.displayInfo.iface || !!root.info.iface || root.kind !== "disconnected" || root.switchingNetwork
+        visible: !root.configOpen && (!!root.displayInfo.iface || !!root.info.iface || root.kind !== "disconnected" || root.switchingNetwork)
         width: parent.width
         spacing: Style.spacing.labelGap
 
@@ -2325,32 +3067,36 @@ Panel {
           // opened, once the first probe returned, shoving everything below
           // them down. They now hold their place and read "--" until there is
           // a sample, and while the internet is out of reach.
-          InfoLabel { text: strings.t("network.ping") }
+          InfoLabel { visible: root.cfgShowPing; text: strings.t("network.ping") }
           DetailValue {
+            visible: root.cfgShowPing
             text: root.viewingActiveInterface ? root.formatPingLatency(root.internetPingLatency) : "--"
             color: root.viewingActiveInterface && root.hasInternetPing && root.internetPingPacketLoss > 0 ? root.bar.urgent : root.bar.foreground
           }
-          InfoLabel { text: strings.t("network.packetLoss") }
+          InfoLabel { visible: root.cfgShowPing; text: strings.t("network.packetLoss") }
           DetailValue {
+            visible: root.cfgShowPing
             text: root.viewingActiveInterface ? root.formatPacketLoss(root.internetPingPacketLoss) : "--"
             color: root.viewingActiveInterface && root.hasInternetPing && root.internetPingPacketLoss > 0 ? root.bar.urgent : root.bar.foreground
           }
 
-          InfoLabel { text: strings.t("network.receiving") }
-          DetailValue { text: root.viewingActiveInterface && root.hasTransferStats ? root.formatRate(root.downloadRate) : "--" }
-          InfoLabel { text: strings.t("network.sending") }
-          DetailValue { text: root.viewingActiveInterface && root.hasTransferStats ? root.formatRate(root.uploadRate) : "--" }
+          InfoLabel { visible: root.cfgShowRates; text: strings.t("network.receiving") }
+          DetailValue { visible: root.cfgShowRates; text: root.viewingActiveInterface && root.hasTransferStats ? root.formatRate(root.downloadRate) : "--" }
+          InfoLabel { visible: root.cfgShowRates; text: strings.t("network.sending") }
+          DetailValue { visible: root.cfgShowRates; text: root.viewingActiveInterface && root.hasTransferStats ? root.formatRate(root.uploadRate) : "--" }
 
-          InfoLabel { text: strings.t("network.downloaded") }
+          InfoLabel { visible: root.cfgShowTransfer; text: strings.t("network.downloaded") }
           DetailValue {
+            visible: root.cfgShowTransfer
             text: {
               if (root.viewingActiveInterface && root.hasTransferStats) return root.formatBytes(parseFloat(root.info.rx_bytes || "0"))
               if (root.displayInfo.rx_bytes !== undefined) return root.formatBytes(parseFloat(root.displayInfo.rx_bytes || "0"))
               return "--"
             }
           }
-          InfoLabel { text: strings.t("network.uploaded") }
+          InfoLabel { visible: root.cfgShowTransfer; text: strings.t("network.uploaded") }
           DetailValue {
+            visible: root.cfgShowTransfer
             text: {
               if (root.viewingActiveInterface && root.hasTransferStats) return root.formatBytes(parseFloat(root.info.tx_bytes || "0"))
               if (root.displayInfo.tx_bytes !== undefined) return root.formatBytes(parseFloat(root.displayInfo.tx_bytes || "0"))
@@ -2358,58 +3104,72 @@ Panel {
             }
           }
 
-          InfoLabel { text: strings.t("network.interface") }
+          InfoLabel { visible: root.cfgShowInterface; text: strings.t("network.interface") }
           DetailValue {
+            visible: root.cfgShowInterface
             text: root.displayInfo.iface || "--"
             copyable: !!root.displayInfo.iface
             tooltipText: strings.t("network.copyInterface")
           }
-          InfoLabel { text: strings.t("network.macAddress") }
+          InfoLabel { visible: root.cfgShowMac; text: strings.t("network.macAddress") }
           DetailValue {
+            visible: root.cfgShowMac
             text: root.displayInfo.mac || "--"
             copyable: !!root.displayInfo.mac
             tooltipText: strings.t("network.copyMac")
           }
 
-          InfoLabel { text: strings.t("network.ipAddress") }
+          InfoLabel { visible: root.cfgShowIp; text: strings.t("network.ipAddress") }
           DetailValue {
+            visible: root.cfgShowIp
             text: root.displayInfo.ip || "--"
             copyable: !!root.displayInfo.ip
             tooltipText: strings.t("network.copyIp")
           }
-          InfoLabel { text: strings.t("network.netmask") }
+          InfoLabel { visible: root.cfgShowNetmask; text: strings.t("network.netmask") }
           DetailValue {
+            visible: root.cfgShowNetmask
             text: Model.prefixToNetmask(root.displayInfo.prefix) || "--"
             copyable: !!Model.prefixToNetmask(root.displayInfo.prefix)
             tooltipText: strings.t("network.copyToClipboard")
           }
 
-          InfoLabel { text: "DNS 1" }
+          InfoLabel { visible: root.cfgShowDns; text: "DNS 1" }
           DetailValue {
+            visible: root.cfgShowDns
             text: root.dnsServerList.length > 0 ? root.dnsServerList[0] : "--"
             copyable: root.dnsServerList.length > 0
             tooltipText: strings.t("network.copyDns")
           }
 
-          InfoLabel { text: "DNS 2" }
+          InfoLabel { visible: root.cfgShowDns; text: "DNS 2" }
           DetailValue {
+            visible: root.cfgShowDns
             text: root.dnsServerList.length > 1 ? root.dnsServerList[1] : "--"
             copyable: root.dnsServerList.length > 1
             tooltipText: strings.t("network.copyDns")
           }
 
-          InfoLabel { text: strings.t("network.gateway") }
+          InfoLabel { visible: root.cfgShowGateway; text: strings.t("network.gateway") }
           DetailValue {
+            visible: root.cfgShowGateway
             text: root.displayInfo.gateway || "--"
             copyable: !!root.displayInfo.gateway
             tooltipText: strings.t("network.copyGateway")
           }
 
-          InfoLabel { text: strings.t("network.egressIp") }
+          InfoLabel { visible: root.cfgShowEgressIp; text: strings.t("network.egressIp") }
           DetailValue {
-            text: root.egressIp || "--"
-            copyable: !!root.egressIp
-            tooltipText: strings.t("network.copyEgressIp")
+            visible: root.cfgShowEgressIp
+            text: {
+              if (!root.cfgEgressFetchEnabled) return "--"
+              if (root.egressIp) return root.egressIp
+              return egressIpProc.running ? "..." : strings.t("network.egressIpFetch")
+            }
+            copyable: !!root.egressIp && root.cfgEgressFetchEnabled
+            actionEnabled: root.cfgEgressFetchEnabled && !root.egressIp && !egressIpProc.running
+            tooltipText: !root.cfgEgressFetchEnabled ? strings.t("network.publicIpLookup") : (root.egressIp ? strings.t("network.copyEgressIp") : strings.t("network.egressIpFetchHint"))
+            onActionClicked: root.refreshEgressIp(true)
           }
 
         }
@@ -2665,10 +3425,12 @@ Panel {
 
       // DNS provider selection.
       PanelSeparator {
+        visible: !root.configOpen
         foreground: root.bar.foreground
       }
 
       Column {
+        visible: !root.configOpen
         width: parent.width
         spacing: Style.space(10)
 
@@ -2766,7 +3528,7 @@ Panel {
 
       // Wi-Fi networks (only if a Wi-Fi station is available).
       PanelSeparator {
-        visible: root.wifiStationAvailable
+        visible: root.wifiStationAvailable && !root.configOpen
         foreground: root.bar.foreground
       }
 
@@ -2784,7 +3546,7 @@ Panel {
       // visible window.
       ListView {
         id: networkList
-        visible: root.wifiStationAvailable
+        visible: root.wifiStationAvailable && !root.configOpen
         width: parent.width
         height: Math.min(contentHeight, Style.space(252))
         spacing: Style.space(4)
@@ -3398,10 +4160,7 @@ Panel {
     onCloseRequested: root.closeSpeedTest()
     onRunAgainRequested: root.runSpeedTest()
     onDeleteHistoryRequested: function(timestamp) { root.removeSpeedTestRecord(timestamp) }
-    onClearHistoryRequested: {
-      root.speedTestHistory = []
-      root.saveSpeedTestHistory()
-    }
+    onClearHistoryRequested: root.clearSpeedTestHistory()
   }
 
   Process {
@@ -3467,10 +4226,10 @@ Panel {
         try {
           var obj = JSON.parse(raw)
           var ip = limit(obj.ip, 64).trim()
-          if (root.isValidIpv4(ip) || /^[0-9a-fA-F:.]+$/.test(ip)) root.speedTestPublicIp = ip
-          if (obj.city) root.speedTestCity = limit(obj.city, 64)
-          if (obj.country) root.speedTestCountry = limit(obj.country, 16)
-          if (obj.org) {
+          if (root.cfgSpeedtestPublicIp && (root.isValidIpv4(ip) || /^[0-9a-fA-F:.]+$/.test(ip))) root.speedTestPublicIp = ip
+          if (root.cfgSpeedtestProvider && obj.city) root.speedTestCity = limit(obj.city, 64)
+          if (root.cfgSpeedtestProvider && obj.country) root.speedTestCountry = limit(obj.country, 16)
+          if (root.cfgSpeedtestProvider && obj.org) {
             var org = limit(obj.org, 128)
             root.speedTestProvider = org
             root.speedTestAsn = ""
@@ -3479,13 +4238,13 @@ Panel {
             if (m) {
               root.speedTestAsn = "AS" + m[1]
               if (m[2]) root.speedTestProvider = limit(m[2], 96)
-              root.resolveSpeedTestAsnPrefixes(m[1])
+              if (root.cfgSpeedtestAsn) root.resolveSpeedTestAsnPrefixes(m[1])
             }
           }
           return
         } catch (e) {}
         var ip2 = raw.split(/\s+/)[0] || ""
-        if (root.isValidIpv4(ip2)) root.speedTestPublicIp = ip2
+        if (root.cfgSpeedtestPublicIp && root.isValidIpv4(ip2)) root.speedTestPublicIp = ip2
       }
     }
   }
@@ -3526,11 +4285,30 @@ Panel {
     path: root.speedTestHistoryPath
     printErrors: false
     onLoaded: {
+      var raw = String(text() || "")
+      if (raw.length > 262144) raw = raw.slice(0, 262144)
       var parsed = []
-      try { parsed = JSON.parse(text()) } catch (e) { parsed = [] }
-      root.speedTestHistory = Array.isArray(parsed) ? parsed : []
+      try { parsed = JSON.parse(raw) } catch (e) { parsed = [] }
+      if (!Array.isArray(parsed)) parsed = []
+      root.speedTestHistory = parsed.slice(0, root.speedTestHistoryLimit)
     }
     onLoadFailed: root.speedTestHistory = []
+  }
+
+  Process {
+    id: configSaveProc
+  }
+
+  FileView {
+    id: configFile
+    path: root.configPath
+    printErrors: false
+    onLoaded: {
+      var parsed = {}
+      try { parsed = JSON.parse(text()) } catch (e) { parsed = {} }
+      root.applyConfig(parsed)
+    }
+    onLoadFailed: {}
   }
 
   Process {
@@ -3553,10 +4331,44 @@ Panel {
     }
   }
 
+  component ConfigToggleRow: Item {
+    id: toggleRow
+    property string label: ""
+    property bool checked: false
+    signal toggled()
+    width: parent ? parent.width : 0
+    implicitHeight: Math.max(labelText.implicitHeight, toggleSwitch.implicitHeight)
+
+    Text {
+      id: labelText
+      anchors.left: parent.left
+      anchors.right: toggleSwitch.left
+      anchors.rightMargin: Style.space(12)
+      anchors.verticalCenter: parent.verticalCenter
+      textFormat: Text.PlainText
+      text: toggleRow.label
+      color: root.bar.foreground
+      font.family: root.bar.fontFamily
+      font.pixelSize: Style.font.bodySmall
+      elide: Text.ElideRight
+    }
+
+    ToggleSwitch {
+      id: toggleSwitch
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      checked: toggleRow.checked
+      foreground: root.bar.foreground
+      onToggled: toggleRow.toggled()
+    }
+  }
+
   component DetailValue: InfoValue {
     property bool copyable: false
     property string tooltipText: strings.t("network.copyToClipboard")
     property string hoverText: ""
+    property bool actionEnabled: false
+    signal actionClicked()
 
     Layout.fillWidth: true
     horizontalAlignment: Text.AlignRight
@@ -3564,10 +4376,13 @@ Panel {
     MouseArea {
       id: valueMouse
       anchors.fill: parent
-      enabled: copyable && parent.text !== ""
+      enabled: (copyable && parent.text !== "" && parent.text !== "--") || actionEnabled
       hoverEnabled: enabled || hoverText !== ""
       cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-      onClicked: if (enabled) root.copyToClipboard(parent.text)
+      onClicked: {
+        if (copyable && parent.text !== "" && parent.text !== "--") root.copyToClipboard(parent.text)
+        else if (actionEnabled) parent.actionClicked()
+      }
     }
 
     PanelToolTip {
