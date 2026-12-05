@@ -140,5 +140,22 @@
   "network.confirmApply": "Confirm apply",
   "network.baseDepsMissing": "Missing base dependencies: %1",
   "network.manualIpRestoreFailed": "Settings were not applied and the previous configuration could not be restored. Check your network settings.",
-  "network.manualIpRestoredNotActivated": "Settings were not activated. The previous profile was restored but may not be active."
+  "network.manualIpRestoredNotActivated": "Settings were not activated. The previous profile was restored but may not be active.",
+  "network.quality": "Quality",
+  "network.qualityTooltip": "Connection quality",
+  "network.qualityBack": "Back",
+  "network.qualityTitle": "Connection quality",
+  "network.qualityEnable": "Enable monitoring",
+  "network.qualityMonitoringEnable": "Enable quality monitoring",
+  "network.qualityAutoSpeed": "Measure speed automatically",
+  "network.qualityNotifyOutages": "Notify outages",
+  "network.qualityUpdateCheck": "Check Nexthop updates",
+  "network.qualitySettingsHint": "Monitoring is disabled by default. When enabled, the local Nexthop daemon (vendored) runs to measure latency/quality.",
+  "network.qualityPeakDisabled": "Enable monitoring to run the peak test.",
+  "network.qualityDaemonNotReady": "Nexthop daemon is not ready yet. Wait a few seconds.",
+  "network.qualityMeteredConfirm": "Metered connection: click again to confirm the peak test.",
+  "network.qualityPeakRequested": "Peak test requested from the daemon.",
+  "network.qualityReportCopying": "Copying report...",
+  "network.qualityOffTitle": "Quality monitoring is off",
+  "network.qualityOffBody": "Enable it in the Settings tab to run the local Nexthop daemon. Monitoring and external speed/update checks stay off by default."
 }

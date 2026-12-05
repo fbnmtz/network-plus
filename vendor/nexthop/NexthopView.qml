@@ -15,10 +15,15 @@ Column {
 
   // Host provides these.
   property var bar: null
+  property var strings: null
   property string pluginDir: ""
   property var qualityConfig: ({})
   signal qualitySettingRequested(string key, var value)
   signal closeRequested()
+
+  function tr(key, fallback) {
+    return (strings && typeof strings.t === "function") ? strings.t(key) : fallback
+  }
 
   spacing: Style.space(12)
 
@@ -255,31 +260,31 @@ Column {
 
   function runPeakTest() {
     if (!monitoringEnabled) {
-      showNotice("Habilite o monitoramento para executar o teste de pico.")
+      showNotice(tr("network.qualityPeakDisabled", "Enable monitoring to run the peak test."))
       return
     }
     if (!live) {
-      showNotice("Daemon do Nexthop ainda não está pronto. Aguarde alguns segundos.")
+      showNotice(tr("network.qualityDaemonNotReady", "Nexthop daemon is not ready yet. Wait a few seconds."))
       return
     }
     if (meteredCare && !peakArmed) {
       peakArmed = true
       peakDisarm.restart()
-      showNotice("Conexão medida: clique novamente para confirmar o teste de pico.")
+      showNotice(tr("network.qualityMeteredConfirm", "Metered connection: click again to confirm the peak test."))
       return
     }
     peakArmed = false
     peakDisarm.stop()
     peakProc.command = ["bash", root.scriptPath("nexthop-peak.sh")]
     peakProc.running = true
-    showNotice("Teste de pico solicitado ao daemon.")
+    showNotice(tr("network.qualityPeakRequested", "Peak test requested from the daemon."))
   }
   Process { id: peakProc }
 
   function copyReport(window) {
     reportProc.command = ["bash", root.scriptPath("nexthop-copy-report.sh"), String(window || "24h")]
     reportProc.running = true
-    showNotice("Relatório sendo copiado...")
+    showNotice(tr("network.qualityReportCopying", "Copying report..."))
   }
   Process { id: reportProc }
 
@@ -301,7 +306,7 @@ Column {
       spacing: Style.space(8)
 
       Button {
-        text: "Voltar"
+        text: root.tr("network.qualityBack", "Back")
         iconText: "󰁍"
         bordered: true
         foreground: root.fg
@@ -315,7 +320,7 @@ Column {
       Text {
         Layout.fillWidth: true
         textFormat: Text.PlainText
-        text: "Qualidade da conexão"
+        text: root.tr("network.qualityTitle", "Connection quality")
         color: root.fg
         font.family: root.fontFamily
         font.pixelSize: Style.font.title
@@ -365,7 +370,7 @@ Column {
           textFormat: Text.PlainText
           width: parent.width
           wrapMode: Text.WordWrap
-          text: "Quality monitoring is off"
+          text: root.tr("network.qualityOffTitle", "Quality monitoring is off")
           color: root.fg
           font.family: root.fontFamily
           font.pixelSize: Style.font.body
@@ -375,14 +380,14 @@ Column {
           textFormat: Text.PlainText
           width: parent.width
           wrapMode: Text.WordWrap
-          text: "Enable it in the Settings tab to run the local Nexthop daemon. Monitoring and external speed/update checks stay off by default."
+          text: root.tr("network.qualityOffBody", "Enable it in the Settings tab to run the local Nexthop daemon. Monitoring and external speed/update checks stay off by default.")
           color: root.dim
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
         }
 
         Button {
-          text: "Habilitar monitoramento"
+          text: root.tr("network.qualityEnable", "Enable monitoring")
           bordered: true
           active: true
           foreground: root.fg

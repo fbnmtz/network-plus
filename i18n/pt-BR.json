@@ -140,5 +140,22 @@
   "network.confirmApply": "Confirmar aplicação",
   "network.baseDepsMissing": "Dependências base ausentes: %1",
   "network.manualIpRestoreFailed": "As configurações não foram aplicadas e não foi possível restaurar a configuração anterior. Verifique as configurações de rede.",
-  "network.manualIpRestoredNotActivated": "As configurações não foram ativadas. O perfil anterior foi restaurado, mas pode não estar ativo."
+  "network.manualIpRestoredNotActivated": "As configurações não foram ativadas. O perfil anterior foi restaurado, mas pode não estar ativo.",
+  "network.quality": "Qualidade",
+  "network.qualityTooltip": "Qualidade da conexão",
+  "network.qualityBack": "Voltar",
+  "network.qualityTitle": "Qualidade da conexão",
+  "network.qualityEnable": "Habilitar monitoramento",
+  "network.qualityMonitoringEnable": "Habilitar monitoramento de qualidade",
+  "network.qualityAutoSpeed": "Medir velocidade automaticamente",
+  "network.qualityNotifyOutages": "Notificar quedas",
+  "network.qualityUpdateCheck": "Verificar atualizações do Nexthop",
+  "network.qualitySettingsHint": "Monitoramento desativado por padrão. Ao habilitar, o daemon local do Nexthop (vendorizado) roda para medir latência/qualidade.",
+  "network.qualityPeakDisabled": "Habilite o monitoramento para executar o teste de pico.",
+  "network.qualityDaemonNotReady": "O daemon do Nexthop ainda não está pronto. Aguarde alguns segundos.",
+  "network.qualityMeteredConfirm": "Conexão medida: clique novamente para confirmar o teste de pico.",
+  "network.qualityPeakRequested": "Teste de pico solicitado ao daemon.",
+  "network.qualityReportCopying": "Copiando relatório...",
+  "network.qualityOffTitle": "Monitoramento de qualidade desativado",
+  "network.qualityOffBody": "Ative na aba Configurações para executar o daemon local do Nexthop. Monitoramento e verificações externas de velocidade/atualização ficam desativados por padrão."
 }

@@ -2531,7 +2531,7 @@ Panel {
           PanelActionButton {
             id: qualityAction
             iconText: "󰋼"
-            tooltipText: "Qualidade da conexão"
+            tooltipText: strings.t("network.qualityTooltip")
             foreground: root.bar.foreground
             fontFamily: root.bar.fontFamily
             fontSize: Style.font.subtitle * 1.5
@@ -2649,6 +2649,7 @@ Panel {
         onLoaded: {
           item.width = Qt.binding(function() { return qualityLoader.width })
           item.bar = root.bar
+          item.strings = strings
           item.pluginDir = root.pluginDir
           item.qualityConfig = Qt.binding(function() { return root.qualityConfig })
           item.qualitySettingRequested.connect(root.setQualitySetting)
@@ -2825,7 +2826,7 @@ Panel {
             onClicked: root.configTab = "speedtest"
           }
           Button {
-            text: "Qualidade"
+            text: strings.t("network.quality")
             bordered: true
             active: root.configTab === "quality"
             foreground: root.bar.foreground
@@ -3217,25 +3218,25 @@ Panel {
           spacing: Style.space(8)
 
           ConfigToggleRow {
-            label: "Habilitar monitoramento de qualidade"
+            label: strings.t("network.qualityMonitoringEnable")
             checked: root.qCfgMonitoringEnabled
             onToggled: { root.setQualitySetting("qualityMonitoringEnabled", !root.qCfgMonitoringEnabled) }
           }
 
           ConfigToggleRow {
-            label: "Medir velocidade automaticamente"
+            label: strings.t("network.qualityAutoSpeed")
             checked: root.qCfgContentSpeed
             onToggled: { root.setQualitySetting("contentSpeed", !root.qCfgContentSpeed) }
           }
 
           ConfigToggleRow {
-            label: "Notificar quedas"
+            label: strings.t("network.qualityNotifyOutages")
             checked: root.qCfgNotifyOutage
             onToggled: { root.setQualitySetting("notifyOutage", !root.qCfgNotifyOutage) }
           }
 
           ConfigToggleRow {
-            label: "Verificar atualizações do Nexthop"
+            label: strings.t("network.qualityUpdateCheck")
             checked: root.qCfgUpdateCheck
             onToggled: { root.setQualitySetting("updateCheck", !root.qCfgUpdateCheck) }
           }
@@ -3244,7 +3245,7 @@ Panel {
             textFormat: Text.PlainText
             width: parent.width
             wrapMode: Text.WordWrap
-            text: "Monitoramento desativado por padrão. Ao habilitar, o daemon local do Nexthop (vendorizado) roda para medir latência/qualidade."
+            text: strings.t("network.qualitySettingsHint")
             color: root.bar.foreground
             opacity: 0.6
             font.family: root.bar.fontFamily
