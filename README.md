@@ -9,14 +9,14 @@ A network bar plugin for Omarchy, with connection status, Wi-Fi management, per-
 - **Connection status**: Wi-Fi, Ethernet, VPN/Tailscale, or disconnected, with upload/download rates in the bar.
 - **Wi-Fi management**: scan/connect/disconnect, hidden SSID support, hide/unhide networks (collapsed hidden section), band selection, and captive portal helper.
 - **Interface selector**: view details by active (UP) interface (Wi-Fi/Ethernet/VPN/Tailscale), with inactive interfaces filtered out (including Tailscale connection-state detection).
-- **Connection details**: IP as `address/prefix`, netmask on hover, gateway, interface, MAC, transfer counters, ping, and packet loss.
+- **Connection details**: IP, netmask, gateway, interface, MAC, transfer counters, ping, packet loss, DNS servers (DNS 1/2, IPv4), and current egress IP.
 - **Speed test reports**: download/upload test via `omarchy-network-speedtest`, with history and detail view including:
   - Local/public IP, server, connection/interface
   - Provider and ASN separated, with associated ASN IPv4 prefixes (best-effort)
   - Ping, packet loss, duration, peak/avg, sample charts
   - Wi-Fi signal, standard/band, link speed vs obtained speed
   - Copyable report items, individual report deletion, and clear history
-- **DNS provider**: switch DNS provider from the panel.
+- **DNS provider**: switch DNS provider from the panel (DHCP/Cloudflare/Google/AliDNS/Custom), with inline custom DNS input (validated IPv4) applied via `omarchy-dns`.
 - **Internationalization**: `i18n/en.json`, `i18n/pt-BR.json`.
 
 ## Requirements
@@ -24,6 +24,13 @@ A network bar plugin for Omarchy, with connection status, Wi-Fi management, per-
 - Omarchy 4.5 / 4.6+ with `omarchy-shell`
 - Omarchy network commands available on the system (`omarchy-network-status`, `omarchy-network-wifi`, `omarchy-network-band`, `omarchy-network-captive-portal`, `omarchy-network-speedtest`)
 - `jq`, `ip`, `nmcli`/NetworkManager (already expected in an Omarchy environment)
+- Optional for full functionality: `curl` (egress IP / speed test metadata), `tailscale` (Tailscale connection detection), `wl-copy` (copy actions)
+
+## Privacy / External Services
+
+- **Egress IP**: when the panel refreshes, the plugin queries `https://api.ipify.org` (fallback `https://ifconfig.me`) to display the current public IPv4 address.
+- **Speed test metadata**: the speed test flow may query `https://ipinfo.io/json` for public IP/provider/location metadata and `https://api.bgpview.io` for ASN IPv4 prefix lookup.
+- DNS changes are applied locally through `omarchy-dns` (system configuration; custom DNS may prompt for authentication via the system flow).
 
 ## Installation
 
@@ -65,6 +72,7 @@ rm -rf ~/.config/omarchy/plugins/fbnmtz.network-plus
 - `Panel.qml` — bar widget/panel
 - `NetworkSpeedTestOverlay.qml` — speed test overlay, history, and report detail view
 - `Model.js` — data logic and formatting
+- `scripts/` — shell helpers used by the panel (status, DNS, egress IP, speed test, clipboard)
 - `i18n/` — translation catalogs
 - `preview.png` — widget preview
 - `LICENSE` — MIT license
