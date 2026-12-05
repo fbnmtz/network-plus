@@ -15,3 +15,14 @@ This plugin vendors and adapts parts of **Nexthop** for the integrated "Quality"
 - License: MIT (see `vendor/nexthop/LICENSE`)
 
 The vendored Nexthop code and assets remain under their original MIT license.
+
+## Embedded Pathwatch (vendored as Traceroute)
+
+This plugin vendors and adapts parts of **Pathwatch** for traceroute/path-watch integration.
+
+- Project: Pathwatch
+- Author: CokeandRice
+- Repository: https://github.com/cokeandrice/pathwatch
+- License: Unlicense (see `vendor/traceroute/LICENSE`)
+
+The vendored Pathwatch code remains under its original license.

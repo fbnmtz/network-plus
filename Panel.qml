@@ -222,6 +222,7 @@ Panel {
 
   // Quality monitoring (embedded Nexthop) - privacy-first defaults.
   property bool qualityOpen: false
+  property bool tracerouteOpen: false
   property bool qCfgMonitoringEnabled: false
   property bool qCfgMeteredCare: true
   property bool qCfgContentSpeed: false
@@ -2538,8 +2539,22 @@ Panel {
             Layout.alignment: Qt.AlignVCenter
             onClicked: {
               root.qualityOpen = !root.qualityOpen
-              if (root.qualityOpen) root.configOpen = false
+              if (root.qualityOpen) {
+                root.configOpen = false
+                root.tracerouteOpen = false
+              }
             }
+          }
+
+          PanelActionButton {
+            id: tracerouteAction
+            iconText: "󰇘"
+            tooltipText: strings.t("network.tracerouteTooltip")
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            fontSize: Style.font.subtitle * 1.5
+            Layout.alignment: Qt.AlignVCenter
+            onClicked: root.toggleTraceroutePanel()
           }
 
           PanelActionButton {
@@ -2552,7 +2567,10 @@ Panel {
             Layout.alignment: Qt.AlignVCenter
             onClicked: {
               root.configOpen = !root.configOpen
-              if (root.configOpen) root.qualityOpen = false
+              if (root.configOpen) {
+                root.qualityOpen = false
+                root.tracerouteOpen = false
+              }
             }
           }
 
@@ -4654,6 +4672,39 @@ Panel {
       text: hoverText !== "" ? hoverText : tooltipText
       fontFamily: root.bar.fontFamily
     }
+  }
+
+  Loader {
+    id: traceroutePanelLoader
+    active: false
+    source: Qt.resolvedUrl("vendor/traceroute/Panel.qml")
+    onLoaded: {
+      if (item) {
+        if ("bar" in item) item.bar = root.bar
+        if ("anchorItem" in item) item.anchorItem = panel.anchorItem
+        if ("hostWidget" in item) item.hostWidget = root
+        if ("pathService" in item) {
+          var svc = root.bar && root.bar.shell ? root.bar.shell.serviceFor("fbnmtz.network-plus") : null
+          item.pathService = svc ? svc.pathwatchService : null
+        }
+        if (item.open) item.open()
+      }
+    }
+  }
+
+  function toggleTraceroutePanel() {
+    if (!traceroutePanelLoader.active) {
+      traceroutePanelLoader.active = true
+      return
+    }
+    var p = traceroutePanelLoader.item
+    if (!p) return
+    if ("pathService" in p) {
+      var svc = root.bar && root.bar.shell ? root.bar.shell.serviceFor("fbnmtz.network-plus") : null
+      p.pathService = svc ? svc.pathwatchService : null
+    }
+    if (p.opened) p.close()
+    else p.open()
   }
 
   component InfoLabel: Text {

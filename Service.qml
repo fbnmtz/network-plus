@@ -5,6 +5,7 @@ import Quickshell.Io
 // Supervises the vendored Nexthop daemon for Network Plus quality monitoring.
 // Privacy-first: the daemon is started only when qualityMonitoringEnabled is true.
 // Also syncs daemon config from plugin config so it does not depend on opening the view.
+// Also hosts the vendored Pathwatch (traceroute) service.
 Item {
   id: root
 
@@ -20,6 +21,15 @@ Item {
   property bool monitoringEnabled: false
   property string lastDaemonConfigJson: ""
   property int failures: 0
+
+  // Expose Pathwatch service for the traceroute view.
+  property alias pathwatchService: pathwatchServiceLoader.item
+
+  Loader {
+    id: pathwatchServiceLoader
+    active: true
+    source: Qt.resolvedUrl("vendor/traceroute/Service.qml")
+  }
 
   function asBool(v, fallback) { return typeof v === "boolean" ? v : fallback }
   function asInt(v, fallback, minV, maxV) {
