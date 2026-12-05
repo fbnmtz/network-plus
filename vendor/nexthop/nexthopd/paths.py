@@ -34,10 +34,10 @@ def _safe_mkdir_private(d: Path) -> Path:
     cur = Path(parts[0])
     for part in parts[1:]:
         cur = cur / part
-        if cur.lexists():
+        if cur.is_symlink() or cur.exists():
             if cur.is_symlink():
                 raise OSError(f"refusing symlinked path component: {cur}")
-            if cur.exists() and not cur.is_dir():
+            if not cur.is_dir():
                 raise OSError(f"not a directory: {cur}")
             # existing real dir: ok
         else:

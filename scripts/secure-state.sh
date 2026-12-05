@@ -10,6 +10,11 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin
 state="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
 dir="$state/network-plus"
 
+# Refuse to operate through symlinked ancestors.
+if [ -L "$state" ]; then
+  exit 0
+fi
+
 if [ -d "$dir" ] && [ ! -L "$dir" ]; then
   chmod 700 "$dir" 2>/dev/null || true
   for file in "$dir"/*; do

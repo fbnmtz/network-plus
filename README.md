@@ -47,7 +47,7 @@ A network bar plugin for Omarchy, with connection status, Wi-Fi management, per-
   - Lookup endpoints: `https://api.ipify.org` (fallback `https://ifconfig.me`).
 - **Speed test metadata**: speed test external lookups are configurable in Settings (privacy-first defaults: disabled). When enabled, the test may query `https://ipinfo.io/json` for public IP/provider/location metadata and `https://api.bgpview.io` for ASN/prefix lookup.
 - **Speed test history**: local history saving is configurable in Settings; when disabling history saving, the UI offers to clear existing history.
-- **Quality monitoring (embedded Nexthop)**: disabled by default. When enabled by the user, a local daemon collects network quality/latency measurements. Automatic content-speed checks and update checks are also off by default and can be enabled separately in plugin Settings > Quality / the Quality screen.
+- **Quality monitoring (embedded Nexthop)**: disabled by default. When enabled by the user, a local daemon collects network quality/latency measurements. Automatic content-speed checks and update checks are also off by default and can be enabled separately in plugin Settings > Quality / the Quality screen. Embedded Nexthop state/config is stored under the plugin's own state directory (isolated from a standalone Nexthop installation).
 - DNS changes are applied locally through `omarchy-dns` (system configuration; custom DNS may prompt for authentication via the system flow).
 - Static IP changes are applied locally via `nmcli` for the selected interface (may prompt for authentication depending on system policy).
 
