@@ -7,4 +7,7 @@ NEXTHOP_DIR="$PLUGIN_DIR/vendor/nexthop"
 export PYTHONPATH="$NEXTHOP_DIR${PYTHONPATH:+:$PYTHONPATH}"
 cd "$NEXTHOP_DIR"
 window="${1:-7d}"
+if [[ ! "$window" =~ ^[0-9]{1,4}[smhd]$ ]]; then
+  window="7d"
+fi
 timeout 15s python3 -m nexthopd.cli events --window "$window" 2>/dev/null | head -c 1048576

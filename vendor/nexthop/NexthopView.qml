@@ -164,6 +164,7 @@ Column {
       throughputWindowS: qualitySetting("throughputWindowS", 3)
     }
     configWriter.payload = JSON.stringify(cfg)
+    configWriter.stdinEnabled = true
     configWriter.command = ["bash", root.scriptPath("nexthop-write-config.sh")]
     configWriter.running = true
   }
@@ -234,6 +235,17 @@ Column {
   readonly property var metered: live && live.metered ? live.metered : null
   readonly property bool meteredCare: !!(metered && metered.care)
   property bool peakArmed: false
+  property string notice: ""
+
+  Timer {
+    id: noticeTimer
+    interval: 5000
+    onTriggered: root.notice = ""
+  }
+  function showNotice(msg) {
+    notice = msg
+    noticeTimer.restart()
+  }
 
   Timer {
     id: peakDisarm
@@ -242,21 +254,32 @@ Column {
   }
 
   function runPeakTest() {
+    if (!monitoringEnabled) {
+      showNotice("Habilite o monitoramento para executar o teste de pico.")
+      return
+    }
+    if (!live) {
+      showNotice("Daemon do Nexthop ainda não está pronto. Aguarde alguns segundos.")
+      return
+    }
     if (meteredCare && !peakArmed) {
       peakArmed = true
       peakDisarm.restart()
+      showNotice("Conexão medida: clique novamente para confirmar o teste de pico.")
       return
     }
     peakArmed = false
     peakDisarm.stop()
     peakProc.command = ["bash", root.scriptPath("nexthop-peak.sh")]
     peakProc.running = true
+    showNotice("Teste de pico solicitado ao daemon.")
   }
   Process { id: peakProc }
 
   function copyReport(window) {
     reportProc.command = ["bash", root.scriptPath("nexthop-copy-report.sh"), String(window || "24h")]
     reportProc.running = true
+    showNotice("Relatório sendo copiado...")
   }
   Process { id: reportProc }
 
@@ -298,6 +321,28 @@ Column {
         font.pixelSize: Style.font.title
         font.bold: true
         elide: Text.ElideRight
+      }
+    }
+
+    Rectangle {
+      visible: root.notice !== ""
+      width: parent.width
+      radius: Style.cornerRadius
+      color: Qt.rgba(root.warnTone.r, root.warnTone.g, root.warnTone.b, 0.12)
+      border.width: 1
+      border.color: Qt.rgba(root.warnTone.r, root.warnTone.g, root.warnTone.b, 0.25)
+      implicitHeight: noticeText.implicitHeight + Style.space(16)
+
+      Text {
+        id: noticeText
+        anchors.fill: parent
+        anchors.margins: Style.space(8)
+        textFormat: Text.PlainText
+        wrapMode: Text.WordWrap
+        text: root.notice
+        color: root.fg
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
       }
     }
 

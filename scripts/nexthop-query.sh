@@ -8,6 +8,12 @@ export PYTHONPATH="$NEXTHOP_DIR${PYTHONPATH:+:$PYTHONPATH}"
 cd "$NEXTHOP_DIR"
 window="${1:-24h}"
 resolution="${2:-}"
+if [[ ! "$window" =~ ^[0-9]{1,4}[smhd]$ ]]; then
+  window="24h"
+fi
+if [ -n "$resolution" ] && [[ ! "$resolution" =~ ^(auto|minute|hour|day)$ ]]; then
+  resolution=""
+fi
 if [ -n "$resolution" ]; then
   timeout 15s python3 -m nexthopd.cli query --window "$window" --resolution "$resolution" 2>/dev/null | head -c 1048576
 else

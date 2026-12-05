@@ -7,6 +7,9 @@ NEXTHOP_DIR="$PLUGIN_DIR/vendor/nexthop"
 export PYTHONPATH="$NEXTHOP_DIR${PYTHONPATH:+:$PYTHONPATH}"
 cd "$NEXTHOP_DIR"
 window="${1:-24h}"
+if [[ ! "$window" =~ ^[0-9]{1,4}[smhd]$ ]]; then
+  window="24h"
+fi
 report=$(timeout 15s python3 -m nexthopd.cli report --window "$window" 2>/dev/null | head -c 262144 || true)
 [ -n "$report" ] || exit 0
 if command -v wl-copy >/dev/null 2>&1; then
