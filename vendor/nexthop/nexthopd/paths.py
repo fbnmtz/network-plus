@@ -25,6 +25,39 @@ def state_dir() -> Path:
     return Path(base) / "nexthop"
 
 
+def _safe_mkdir_private(d: Path) -> Path:
+    """Create a private directory without traversing symlink components."""
+    d = Path(d)
+    parts = list(d.expanduser().parts)
+    if not parts:
+        raise OSError("empty path")
+    cur = Path(parts[0])
+    for part in parts[1:]:
+        cur = cur / part
+        if cur.lexists():
+            if cur.is_symlink():
+                raise OSError(f"refusing symlinked path component: {cur}")
+            if cur.exists() and not cur.is_dir():
+                raise OSError(f"not a directory: {cur}")
+            # existing real dir: ok
+        else:
+            try:
+                cur.mkdir(mode=0o700)
+            except FileExistsError:
+                # concurrent creation: re-check below
+                pass
+        # Re-check after create/race.
+        if cur.is_symlink():
+            raise OSError(f"refusing symlinked path component: {cur}")
+        if not cur.is_dir():
+            raise OSError(f"not a directory: {cur}")
+    try:
+        os.chmod(cur, 0o700)
+    except OSError:
+        pass
+    return cur
+
+
 def ensure_state_dir() -> Path:
     """Create the state dir, private to the user (0700).
 
@@ -32,13 +65,7 @@ def ensure_state_dir() -> Path:
     shell service uses to authorize a SIGTERM — nothing another account
     has any business reading, let alone writing.
     """
-    d = state_dir()
-    d.mkdir(parents=True, exist_ok=True)
-    try:
-        d.chmod(0o700)
-    except OSError:
-        pass
-    return d
+    return _safe_mkdir_private(state_dir())
 
 
 def runtime_dir() -> Path:
@@ -54,13 +81,7 @@ def runtime_dir() -> Path:
 
 def ensure_runtime_dir() -> Path:
     """Create the runtime dir, private to the user like the state dir."""
-    d = runtime_dir()
-    d.mkdir(parents=True, exist_ok=True, mode=0o700)
-    try:
-        d.chmod(0o700)
-    except OSError:
-        pass
-    return d
+    return _safe_mkdir_private(runtime_dir())
 
 
 LIVE = "live.json"

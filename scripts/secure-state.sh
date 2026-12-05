@@ -18,17 +18,17 @@ if [ -d "$dir" ] && [ ! -L "$dir" ]; then
     [ -f "$file" ] || continue
     chmod 600 "$file" 2>/dev/null || true
   done
-fi
 
-nexthop_dir="$dir/nexthop"
-if [ -d "$nexthop_dir" ] && [ ! -L "$nexthop_dir" ]; then
-  chmod 700 "$nexthop_dir" 2>/dev/null || true
-  for file in "$nexthop_dir"/*; do
-    [ -e "$file" ] || continue
-    [ -L "$file" ] && continue
-    [ -f "$file" ] || continue
-    chmod 600 "$file" 2>/dev/null || true
-  done
+  nexthop_dir="$dir/nexthop"
+  if [ -d "$nexthop_dir" ] && [ ! -L "$nexthop_dir" ]; then
+    chmod 700 "$nexthop_dir" 2>/dev/null || true
+    for file in "$nexthop_dir"/*; do
+      [ -e "$file" ] || continue
+      [ -L "$file" ] && continue
+      [ -f "$file" ] || continue
+      chmod 600 "$file" 2>/dev/null || true
+    done
+  fi
 fi
 
 history="$state/network-plus-speedtest.json"
