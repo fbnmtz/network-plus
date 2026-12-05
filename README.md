@@ -8,7 +8,7 @@ A network bar plugin for Omarchy, with connection status, Wi-Fi management, per-
 
 - **Connection status**: Wi-Fi, Ethernet, VPN/Tailscale, or disconnected, with upload/download rates in the bar.
 - **Wi-Fi management**: scan/connect/disconnect, hidden SSID support, hide/unhide networks (collapsed hidden section), band selection, and captive portal helper.
-- **Interface tabs**: view details by interface (Wi-Fi/Ethernet/VPN/Tailscale), with irrelevant interfaces filtered out.
+- **Interface selector**: view details by active (UP) interface (Wi-Fi/Ethernet/VPN/Tailscale), with inactive interfaces filtered out (including Tailscale connection-state detection).
 - **Connection details**: IP as `address/prefix`, netmask on hover, gateway, interface, MAC, transfer counters, ping, and packet loss.
 - **Speed test reports**: download/upload test via `omarchy-network-speedtest`, with history and detail view including:
   - Local/public IP, server, connection/interface

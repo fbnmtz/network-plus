@@ -25,6 +25,7 @@
   "network.downloaded": "Downloaded",
   "network.uploaded": "Uploaded",
   "network.ipAddress": "IP Address",
+  "network.netmask": "Netmask",
   "network.copyIp": "Copy IP Address",
   "network.gateway": "Gateway",
   "network.copyGateway": "Copy Gateway",
@@ -93,5 +94,14 @@
   "network.hiddenNetworks": "HIDDEN NETWORKS",
   "network.hideNetwork": "Hide network",
   "network.unhideNetwork": "Unhide network",
-  "network.clickToCopy": "Click to copy"
+  "network.clickToCopy": "Click to copy",
+  "network.dnsServers": "DNS Servers",
+  "network.dns": "DNS",
+  "network.dnsCustomPlaceholder": "DNS servers (e.g. 1.1.1.1 8.8.8.8)",
+  "network.dnsCustomApply": "Apply",
+  "network.dnsCustomEmpty": "Enter at least one DNS server",
+  "network.dnsCustomInvalid": "Invalid DNS address: %1",
+  "network.copyDns": "Copy DNS servers",
+  "network.egressIp": "Egress IP",
+  "network.copyEgressIp": "Copy egress IP"
 }

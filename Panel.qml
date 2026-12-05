@@ -123,6 +123,7 @@ Panel {
       var name = String(d.name)
       if (name === "lo" || seen[name]) continue
       if (name.indexOf("p2p-dev-") === 0) continue
+      if (!d.connected) continue
       seen[name] = true
       list.push({ name: name, type: d.type, connected: !!d.connected })
     }
@@ -137,6 +138,7 @@ Panel {
   }
   readonly property string effectiveInterface: selectedInterface || info.iface || ""
   onSelectedInterfaceChanged: handleSelectedInterfaceChanged()
+  onEffectiveInterfaceChanged: refreshDnsServers()
   readonly property var wifiDevice: findDevice(DeviceType.Wifi)
   readonly property var wifiNetworkObjects: wifiDevice && wifiDevice.networks ? wifiDevice.networks.values : []
   // Bound here rather than in a row, so it also sees networks with no delegate:
@@ -153,6 +155,12 @@ Panel {
   property bool wifiStationAvailable: false
   property string dnsProvider: ""
   property string pendingDnsProvider: ""
+  property var dnsServerList: []
+  property string egressIp: ""
+  property string pendingDnsServersIface: ""
+  property bool customDnsEditing: false
+  property string customDnsText: ""
+  property string customDnsError: ""
   // Wi-Fi band state from `omarchy-network-band`. `bandCurrent` is the band
   // the radio is actually on; `bandSelected` is the pinned choice ("auto" when
   // nothing is pinned), and the two differ whenever Auto is in effect.
@@ -706,6 +714,8 @@ Panel {
     if (scanWifi === undefined) scanWifi = false
     if (!detailsProc.running) detailsProc.running = true
     refreshExtraInterfaces()
+    refreshDnsServers()
+    refreshEgressIp()
     if (!dnsProc.running) {
       dnsProc.command = ["bash", "-c", root.dnsCommand("") + "; omarchy-region"]
       dnsProc.running = true
@@ -733,6 +743,76 @@ Panel {
     extraInterfacesProc.running = true
   }
 
+  function refreshDnsServers() {
+    var iface = effectiveInterface || ""
+    if (!iface) {
+      dnsServerList = []
+      pendingDnsServersIface = ""
+      return
+    }
+    if (dnsServersProc.running) {
+      pendingDnsServersIface = iface
+      return
+    }
+    pendingDnsServersIface = ""
+    dnsServersProc.command = ["bash", "-c", "iface=\"$1\"; nmcli -t -f IP4.DNS device show \"$iface\" 2>/dev/null | awk -F: '/^IP4[.]DNS/{sub(/^[^:]+:/,\"\"); if($0!=\"\") print}'", "bash", iface]
+    dnsServersProc.running = true
+  }
+
+  function refreshEgressIp() {
+    if (egressIpProc.running) return
+    egressIpProc.running = true
+  }
+
+  function isValidIpv4(addr) {
+    var m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(String(addr || "").trim())
+    if (!m) return false
+    for (var i = 1; i <= 4; i++) {
+      var n = parseInt(m[i], 10)
+      if (n < 0 || n > 255) return false
+    }
+    return true
+  }
+
+  function validateCustomDnsInput(raw) {
+    var parts = String(raw || "").trim().split(/[,\s]+/).filter(function(s) { return s.length > 0 })
+    if (parts.length === 0) return { ok: false, servers: [], error: "empty" }
+    for (var i = 0; i < parts.length; i++) {
+      if (!isValidIpv4(parts[i])) return { ok: false, servers: [], error: "invalid:" + parts[i] }
+    }
+    return { ok: true, servers: parts, error: "" }
+  }
+
+  function openCustomDnsEditor() {
+    customDnsError = ""
+    customDnsText = ""
+    customDnsEditing = true
+  }
+
+  function cancelCustomDnsEditor() {
+    customDnsEditing = false
+    customDnsError = ""
+    customDnsText = ""
+  }
+
+  function submitCustomDns() {
+    var v = validateCustomDnsInput(customDnsText)
+    if (!v.ok) {
+      customDnsError = v.error === "empty"
+        ? strings.t("network.dnsCustomEmpty")
+        : strings.t("network.dnsCustomInvalid").arg(v.error.replace("invalid:", ""))
+      return
+    }
+    if (actionProc.running) return
+    customDnsError = ""
+    var servers = v.servers.join(",")
+    root.pendingDnsProvider = "Custom"
+    actionProc.command = ["bash", "-c", "printf '%s\\n' \"$1\" | /usr/bin/omarchy-dns Custom", "bash", servers]
+    actionProc.running = true
+    customDnsEditing = false
+    customDnsText = ""
+  }
+
   function updateExtraInterfaces(raw) {
     var lines = String(raw || "").trim().split(/\r?\n/)
     var list = []
@@ -742,13 +822,15 @@ Panel {
       var name = (parts[0] || "").trim()
       var type = (parts[1] || "").trim().toLowerCase()
       var state = (parts[2] || "").trim().toLowerCase()
+      var up = parts.length >= 4 ? (parts[3] || "").trim() === "1" : (state === "connected" || state === "100" || state.indexOf("connected") === 0)
       if (!name || name === "lo") continue
       if (name.indexOf("p2p-dev-") === 0 || type.indexOf("wifi-p2p") !== -1) continue
+      if (!up) continue
       var dtype = DeviceType.Ethernet
       if (type.indexOf("wifi") !== -1 || type.indexOf("wireless") !== -1) dtype = DeviceType.Wifi
       else if (type.indexOf("ethernet") !== -1) dtype = DeviceType.Ethernet
       else dtype = DeviceType.Unknown
-      list.push({ name: name, type: dtype, connected: state === "connected" || state === "100" })
+      list.push({ name: name, type: dtype, connected: state === "connected" || state === "100" || state.indexOf("connected") === 0 })
     }
     extraInterfaces = list
   }
@@ -1279,17 +1361,20 @@ Panel {
   }
 
   function setDns(provider) {
-    if (!root.bar || !provider || actionProc.running) return
+    if (!root.bar || !provider) return
 
     if (provider === "Custom") {
-      var launcher = "omarchy-launch-floating-terminal-with-presentation"
-      root.bar.run(launcher + " " + Util.shellQuote(root.dnsCommand(provider)))
-      root.close()
+      if (actionProc.running) return
+      openCustomDnsEditor()
       return
     }
 
+    if (actionProc.running) return
+
     // The panel stays open, so the choice can be seen taking hold and another
     // tried without reopening it.
+    customDnsEditing = false
+    customDnsError = ""
     root.pendingDnsProvider = provider
     actionProc.command = ["bash", "-c", root.dnsCommand(provider)]
     actionProc.running = true
@@ -1559,7 +1644,7 @@ Panel {
 
   Process {
     id: extraInterfacesProc
-    command: ["nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device", "status"]
+    command: ["bash", "-c", "nmcli -t -f DEVICE,TYPE,STATE device status 2>/dev/null | while IFS=: read -r dev type state; do [ -z \"$dev\" ] && continue; oper=$(cat /sys/class/net/\"$dev\"/operstate 2>/dev/null || echo down); up=0; case \"$oper\" in up) up=1 ;; unknown) if printf '%s' \"$dev\" | grep -qiE 'tailscale|^ts[0-9]'; then if command -v tailscale >/dev/null 2>&1 && tailscale status --peers=false 2>/dev/null | head -n1 | grep -qE '^[0-9]'; then up=1; elif ip -4 addr show dev \"$dev\" 2>/dev/null | grep -q 'inet '; then up=1; fi; elif printf '%s' \"$state\" | grep -qi 'connected'; then up=1; elif ip -4 addr show dev \"$dev\" 2>/dev/null | grep -q 'inet '; then up=1; fi ;; esac; printf '%s:%s:%s:%s\\n' \"$dev\" \"$type\" \"$state\" \"$up\"; done"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.updateExtraInterfaces(text)
@@ -1605,11 +1690,51 @@ Panel {
     onTriggered: root.syncWifiNetworks()
   }
 
+  Timer {
+    id: dnsRefreshTimer
+    interval: 1500
+    repeat: false
+    onTriggered: {
+      root.refreshDnsServers()
+      if (!dnsProc.running) {
+        dnsProc.command = ["bash", "-c", root.dnsCommand("") + "; omarchy-region"]
+        dnsProc.running = true
+      }
+    }
+  }
+
   Process {
     id: dnsProc
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.updateDns(text)
+    }
+  }
+
+  Process {
+    id: dnsServersProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var lines = String(text || "").trim().split(/\r?\n/).filter(function(l) { return l.trim() !== "" })
+        root.dnsServerList = lines
+        if (root.pendingDnsServersIface !== "") {
+          root.pendingDnsServersIface = ""
+          root.refreshDnsServers()
+        }
+      }
+    }
+  }
+
+  Process {
+    id: egressIpProc
+    command: ["bash", "-c", "curl -4 -fsS --max-time 4 https://api.ipify.org 2>/dev/null || curl -4 -fsS --max-time 4 https://ifconfig.me 2>/dev/null || true"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var ip = String(text || "").trim().split(/\s+/)[0] || ""
+        if (ip) root.egressIp = ip
+      }
     }
   }
 
@@ -1642,7 +1767,11 @@ Panel {
     stderr: StdioCollector { id: actionStderr; waitForEnd: true }
     onExited: function(exitCode) {
       if (root.pendingDnsProvider !== "") {
-        if (exitCode === 0) root.dnsProvider = root.pendingDnsProvider
+        if (exitCode === 0) {
+          root.dnsProvider = root.pendingDnsProvider
+          root.refreshDnsServers()
+          dnsRefreshTimer.restart()
+        }
         root.pendingDnsProvider = ""
       }
       if (root.pendingBand !== "") {
@@ -2034,33 +2163,105 @@ Panel {
 
       }
 
-      Row {
+      Item {
+        id: ifaceSelector
+        width: parent.width
         visible: root.availableInterfaces.length > 1
-        anchors.horizontalCenter: parent.horizontalCenter
-        spacing: Style.space(6)
+        implicitHeight: useDropdown ? ifaceDropdown.implicitHeight : ifaceButtonsRow.implicitHeight
 
-        Repeater {
-          model: root.availableInterfaces
-          delegate: Button {
-            required property var modelData
-            readonly property bool selected: root.effectiveInterface === modelData.name
-            readonly property string ifaceName: String(modelData.name || "").toLowerCase()
-            text: modelData.name
-            iconText: {
-              if (ifaceName.indexOf("tailscale") !== -1 || ifaceName.indexOf("ts") === 0) return "󰖂"
-              if (ifaceName.indexOf("tun") !== -1 || ifaceName.indexOf("wg") !== -1 || ifaceName.indexOf("vpn") !== -1) return "󰦝"
-              if (modelData.type === DeviceType.Wifi) return "󰤨"
-              if (modelData.type === DeviceType.Ethernet) return "󰈀"
-              return "󰛳"
+        readonly property bool useDropdown: ifaceButtonsRow.implicitWidth > width && width > 0
+
+        function iconFor(name, type) {
+          var n = String(name || "").toLowerCase()
+          if (n.indexOf("tailscale") !== -1 || n.indexOf("ts") === 0) return "󰖂"
+          if (n.indexOf("tun") !== -1 || n.indexOf("wg") !== -1 || n.indexOf("vpn") !== -1) return "󰦝"
+          if (type === DeviceType.Wifi) return "󰤨"
+          if (type === DeviceType.Ethernet) return "󰈀"
+          return "󰛳"
+        }
+
+        Row {
+          id: ifaceButtonsRow
+          anchors.horizontalCenter: parent.horizontalCenter
+          spacing: Style.space(6)
+          opacity: ifaceSelector.useDropdown ? 0 : 1
+          enabled: !ifaceSelector.useDropdown
+
+          Repeater {
+            model: root.availableInterfaces
+            delegate: Button {
+              required property var modelData
+              readonly property bool selected: root.effectiveInterface === modelData.name
+              text: modelData.name
+              iconText: ifaceSelector.iconFor(modelData.name, modelData.type)
+              bordered: true
+              active: selected
+              foreground: root.bar.foreground
+              fontFamily: root.bar.fontFamily
+              fontSize: Style.font.caption
+              horizontalPadding: Style.space(10)
+              verticalPadding: Style.space(4)
+              onClicked: root.selectedInterface = modelData.name
             }
+          }
+        }
+
+        Column {
+          id: ifaceDropdown
+          anchors.left: parent.left
+          anchors.right: parent.right
+          visible: ifaceSelector.useDropdown
+          spacing: Style.space(4)
+
+          property bool expanded: false
+
+          Button {
+            width: parent.width
+            readonly property var currentIface: {
+              var list = root.availableInterfaces || []
+              for (var i = 0; i < list.length; i++) {
+                if (list[i].name === root.effectiveInterface) return list[i]
+              }
+              return list.length > 0 ? list[0] : ({ name: root.effectiveInterface || "", type: DeviceType.Unknown })
+            }
+            text: (currentIface.name || "") + (ifaceDropdown.expanded ? "  ▴" : "  ▾")
+            iconText: ifaceSelector.iconFor(currentIface.name, currentIface.type)
             bordered: true
-            active: selected
+            active: true
             foreground: root.bar.foreground
             fontFamily: root.bar.fontFamily
             fontSize: Style.font.caption
             horizontalPadding: Style.space(10)
-            verticalPadding: Style.space(4)
-            onClicked: root.selectedInterface = modelData.name
+            verticalPadding: Style.space(6)
+            onClicked: ifaceDropdown.expanded = !ifaceDropdown.expanded
+          }
+
+          Column {
+            width: parent.width
+            visible: ifaceDropdown.expanded
+            spacing: Style.space(2)
+
+            Repeater {
+              model: root.availableInterfaces
+              delegate: Button {
+                required property var modelData
+                readonly property bool selected: root.effectiveInterface === modelData.name
+                width: ifaceDropdown.width
+                text: modelData.name
+                iconText: ifaceSelector.iconFor(modelData.name, modelData.type)
+                bordered: true
+                active: selected
+                foreground: root.bar.foreground
+                fontFamily: root.bar.fontFamily
+                fontSize: Style.font.caption
+                horizontalPadding: Style.space(10)
+                verticalPadding: Style.space(4)
+                onClicked: {
+                  root.selectedInterface = modelData.name
+                  ifaceDropdown.expanded = false
+                }
+              }
+            }
           }
         }
       }
@@ -2138,23 +2339,6 @@ Panel {
             }
           }
 
-          InfoLabel { text: strings.t("network.ipAddress") }
-          DetailValue {
-            text: root.displayInfo.ip ? (root.displayInfo.ip + (root.displayInfo.prefix ? "/" + root.displayInfo.prefix : "")) : "--"
-            copyable: !!root.displayInfo.ip
-            tooltipText: strings.t("network.copyIp")
-            hoverText: {
-              var mask = Model.prefixToNetmask(root.displayInfo.prefix)
-              return (root.displayInfo.ip && mask) ? (root.displayInfo.ip + " / " + mask) : ""
-            }
-          }
-          InfoLabel { text: strings.t("network.gateway") }
-          DetailValue {
-            text: root.displayInfo.gateway || "--"
-            copyable: !!root.displayInfo.gateway
-            tooltipText: strings.t("network.copyGateway")
-          }
-
           InfoLabel { text: strings.t("network.interface") }
           DetailValue {
             text: root.displayInfo.iface || "--"
@@ -2167,137 +2351,174 @@ Panel {
             copyable: !!root.displayInfo.mac
             tooltipText: strings.t("network.copyMac")
           }
+
+          InfoLabel { text: strings.t("network.ipAddress") }
+          DetailValue {
+            text: root.displayInfo.ip || "--"
+            copyable: !!root.displayInfo.ip
+            tooltipText: strings.t("network.copyIp")
+          }
+          InfoLabel { text: strings.t("network.netmask") }
+          DetailValue {
+            text: Model.prefixToNetmask(root.displayInfo.prefix) || "--"
+            copyable: !!Model.prefixToNetmask(root.displayInfo.prefix)
+            tooltipText: strings.t("network.copyToClipboard")
+          }
+
+          InfoLabel { text: "DNS 1" }
+          DetailValue {
+            text: root.dnsServerList.length > 0 ? root.dnsServerList[0] : "--"
+            copyable: root.dnsServerList.length > 0
+            tooltipText: strings.t("network.copyDns")
+          }
+
+          InfoLabel { text: "DNS 2" }
+          DetailValue {
+            text: root.dnsServerList.length > 1 ? root.dnsServerList[1] : "--"
+            copyable: root.dnsServerList.length > 1
+            tooltipText: strings.t("network.copyDns")
+          }
+
+          InfoLabel { text: strings.t("network.gateway") }
+          DetailValue {
+            text: root.displayInfo.gateway || "--"
+            copyable: !!root.displayInfo.gateway
+            tooltipText: strings.t("network.copyGateway")
+          }
+
+          InfoLabel { text: strings.t("network.egressIp") }
+          DetailValue {
+            text: root.egressIp || "--"
+            copyable: !!root.egressIp
+            tooltipText: strings.t("network.copyEgressIp")
+          }
+
         }
       }
 
-      PanelSeparator {
-        visible: root.speedTestHistory.length > 0 || root.speedTestRunning
-        foreground: root.bar.foreground
-      }
+      // Column {
+      //   visible: root.speedTestHistory.length > 0 || root.speedTestRunning
+      //   width: parent.width
+      //   spacing: Style.space(8)
 
-      Column {
-        visible: root.speedTestHistory.length > 0 || root.speedTestRunning
-        width: parent.width
-        spacing: Style.space(8)
+      //   Item {
+      //     width: parent.width
+      //     implicitHeight: historyHeaderRow.implicitHeight
 
-        Item {
-          width: parent.width
-          implicitHeight: historyHeaderRow.implicitHeight
+      //     RowLayout {
+      //       id: historyHeaderRow
+      //       anchors.left: parent.left
+      //       anchors.right: parent.right
+      //       spacing: Style.space(8)
 
-          RowLayout {
-            id: historyHeaderRow
-            anchors.left: parent.left
-            anchors.right: parent.right
-            spacing: Style.space(8)
+      //       PanelSectionHeader {
+      //         text: strings.t("network.speedTestHistory") + " (" + root.speedTestHistory.length + ")"
+      //         foreground: root.bar.foreground
+      //         fontFamily: root.bar.fontFamily
+      //         Layout.fillWidth: true
+      //       }
 
-            PanelSectionHeader {
-              text: strings.t("network.speedTestHistory") + " (" + root.speedTestHistory.length + ")"
-              foreground: root.bar.foreground
-              fontFamily: root.bar.fontFamily
-              Layout.fillWidth: true
-            }
+      //       Text {
+      //         textFormat: Text.PlainText
+      //         text: root.speedTestHistoryExpanded ? "󰅃" : "󰅀"
+      //         color: root.bar.foreground
+      //         opacity: 0.7
+      //         font.family: root.bar.fontFamily
+      //         font.pixelSize: Style.font.body
+      //       }
 
-            Text {
-              textFormat: Text.PlainText
-              text: root.speedTestHistoryExpanded ? "󰅃" : "󰅀"
-              color: root.bar.foreground
-              opacity: 0.7
-              font.family: root.bar.fontFamily
-              font.pixelSize: Style.font.body
-            }
+      //       PanelActionButton {
+      //         visible: root.speedTestHistoryExpanded && root.speedTestHistory.length > 0 && !root.speedTestRunning
+      //         iconText: "󰆴"
+      //         tooltipText: strings.t("network.speedTestClearHistory")
+      //         foreground: root.bar.foreground
+      //         fontFamily: root.bar.fontFamily
+      //         onClicked: {
+      //           root.speedTestHistory = []
+      //           root.saveSpeedTestHistory()
+      //         }
+      //       }
+      //     }
 
-            PanelActionButton {
-              visible: root.speedTestHistoryExpanded && root.speedTestHistory.length > 0 && !root.speedTestRunning
-              iconText: "󰆴"
-              tooltipText: strings.t("network.speedTestClearHistory")
-              foreground: root.bar.foreground
-              fontFamily: root.bar.fontFamily
-              onClicked: {
-                root.speedTestHistory = []
-                root.saveSpeedTestHistory()
-              }
-            }
-          }
+      //     MouseArea {
+      //       anchors.left: parent.left
+      //       anchors.right: parent.right
+      //       anchors.top: parent.top
+      //       anchors.bottom: parent.bottom
+      //       z: -1
+      //       cursorShape: Qt.PointingHandCursor
+      //       onClicked: root.speedTestHistoryExpanded = !root.speedTestHistoryExpanded
+      //     }
+      //   }
 
-          MouseArea {
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            z: -1
-            cursorShape: Qt.PointingHandCursor
-            onClicked: root.speedTestHistoryExpanded = !root.speedTestHistoryExpanded
-          }
-        }
+      //   Repeater {
+      //     model: root.speedTestHistoryExpanded ? root.speedTestHistory.slice(0, 5) : []
 
-        Repeater {
-          model: root.speedTestHistoryExpanded ? root.speedTestHistory.slice(0, 5) : []
+      //     delegate: Column {
+      //       required property var modelData
+      //       required property int index
+      //       width: parent ? parent.width : 0
+      //       spacing: Style.space(2)
 
-          delegate: Column {
-            required property var modelData
-            required property int index
-            width: parent ? parent.width : 0
-            spacing: Style.space(2)
+      //       RowLayout {
+      //         width: parent.width
+      //         spacing: Style.space(8)
 
-            RowLayout {
-              width: parent.width
-              spacing: Style.space(8)
+      //         Text {
+      //           textFormat: Text.PlainText
+      //           text: root.formatSpeedTestTime(modelData.timestamp)
+      //           color: root.bar.foreground
+      //           opacity: 0.6
+      //           font.family: root.bar.fontFamily
+      //           font.pixelSize: Style.font.caption
+      //           Layout.fillWidth: true
+      //           elide: Text.ElideRight
+      //         }
 
-              Text {
-                textFormat: Text.PlainText
-                text: root.formatSpeedTestTime(modelData.timestamp)
-                color: root.bar.foreground
-                opacity: 0.6
-                font.family: root.bar.fontFamily
-                font.pixelSize: Style.font.caption
-                Layout.fillWidth: true
-                elide: Text.ElideRight
-              }
+      //         Text {
+      //           textFormat: Text.PlainText
+      //           text: root.formatSpeedTestMbps(modelData.downloadMbps) + " ↓  " + root.formatSpeedTestMbps(modelData.uploadMbps) + " ↑"
+      //           color: root.bar.foreground
+      //           font.family: root.bar.fontFamily
+      //           font.pixelSize: Style.font.bodySmall
+      //         }
 
-              Text {
-                textFormat: Text.PlainText
-                text: root.formatSpeedTestMbps(modelData.downloadMbps) + " ↓  " + root.formatSpeedTestMbps(modelData.uploadMbps) + " ↑"
-                color: root.bar.foreground
-                font.family: root.bar.fontFamily
-                font.pixelSize: Style.font.bodySmall
-              }
+      //         PanelActionButton {
+      //           iconText: "󰆴"
+      //           tooltipText: strings.t("network.speedTestDelete")
+      //           foreground: root.bar.foreground
+      //           fontFamily: root.bar.fontFamily
+      //           onClicked: root.removeSpeedTestRecord(modelData.timestamp)
+      //         }
+      //       }
 
-              PanelActionButton {
-                iconText: "󰆴"
-                tooltipText: strings.t("network.speedTestDelete")
-                foreground: root.bar.foreground
-                fontFamily: root.bar.fontFamily
-                onClicked: root.removeSpeedTestRecord(modelData.timestamp)
-              }
-            }
+      //       Text {
+      //         textFormat: Text.PlainText
+      //         visible: !!(modelData.serverIp || modelData.serverHost || modelData.connection)
+      //         text: {
+      //           var parts = []
+      //           if (modelData.serverIp) parts.push(modelData.serverIp)
+      //           else if (modelData.serverHost) parts.push(modelData.serverHost)
+      //           if (modelData.connection) parts.push(modelData.connection)
+      //           return parts.join(" · ")
+      //         }
+      //         color: root.bar.foreground
+      //         opacity: 0.5
+      //         font.family: root.bar.fontFamily
+      //         font.pixelSize: Style.font.caption
+      //         elide: Text.ElideRight
+      //         width: parent.width
+      //       }
+      //     }
+      //   }
+      // }
 
-            Text {
-              textFormat: Text.PlainText
-              visible: !!(modelData.serverIp || modelData.serverHost || modelData.connection)
-              text: {
-                var parts = []
-                if (modelData.serverIp) parts.push(modelData.serverIp)
-                else if (modelData.serverHost) parts.push(modelData.serverHost)
-                if (modelData.connection) parts.push(modelData.connection)
-                return parts.join(" · ")
-              }
-              color: root.bar.foreground
-              opacity: 0.5
-              font.family: root.bar.fontFamily
-              font.pixelSize: Style.font.caption
-              elide: Text.ElideRight
-              width: parent.width
-            }
-          }
-        }
-      }
-
-      // Wi-Fi band selection. Only on Wi-Fi, and only when the network answers
-      // on more than one band -- a single-band AP has nothing to toggle.
-      PanelSeparator {
-        visible: root.canSelectBand
-        foreground: root.bar.foreground
-      }
+      // // Wi-Fi band selection. Only on Wi-Fi, and only when the network answers
+      // // on more than one band -- a single-band AP has nothing to toggle.
+      // PanelSeparator {
+      //   visible: root.canSelectBand
+      //   foreground: root.bar.foreground
+      // }
 
       Column {
         visible: root.canSelectBand
@@ -2457,6 +2678,67 @@ Panel {
                 : strings.t("network.setDnsTo").arg(modelData)
               width: dnsRow.cellWidth
               onClicked: root.setDns(provider)
+            }
+          }
+        }
+
+        Column {
+          visible: root.customDnsEditing
+          width: parent.width
+          spacing: Style.space(6)
+
+          TextField {
+            id: customDnsField
+            width: parent.width
+            placeholderText: strings.t("network.dnsCustomPlaceholder")
+            font.family: Style.font.family
+            font.pixelSize: Style.font.body
+            foreground: root.bar.foreground
+            horizontalPadding: Style.spacing.controlGap
+            verticalPadding: Style.spacing.controlPaddingY
+            text: root.customDnsText
+            onTextChanged: if (text !== root.customDnsText) root.customDnsText = text
+            onAccepted: root.submitCustomDns()
+            Keys.onEscapePressed: root.cancelCustomDnsEditor()
+            onVisibleChanged: if (visible) Qt.callLater(forceActiveFocus)
+          }
+
+          Text {
+            visible: root.customDnsError !== ""
+            text: root.customDnsError
+            textFormat: Text.PlainText
+            color: root.bar.urgent
+            font.family: root.bar.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.Wrap
+            width: parent.width
+          }
+
+          Row {
+            width: parent.width
+            spacing: Style.space(6)
+
+            Button {
+              text: strings.t("common.cancel")
+              bordered: true
+              foreground: root.bar.foreground
+              fontFamily: root.bar.fontFamily
+              fontSize: Style.font.caption
+              horizontalPadding: Style.space(10)
+              verticalPadding: Style.space(4)
+              onClicked: root.cancelCustomDnsEditor()
+            }
+
+            Button {
+              text: strings.t("network.dnsCustomApply")
+              bordered: true
+              active: true
+              foreground: root.bar.foreground
+              fontFamily: root.bar.fontFamily
+              fontSize: Style.font.caption
+              horizontalPadding: Style.space(10)
+              verticalPadding: Style.space(4)
+              onClicked: root.submitCustomDns()
             }
           }
         }
