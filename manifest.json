@@ -5,16 +5,18 @@
   "version": "1.0.0",
   "author": "fbnmtz",
   "license": "MIT",
-  "description": "Network status, Wi-Fi management, connection details, and speed test history",
+  "description": "Network status, Wi-Fi management, connection details, speed test history, and embedded quality monitoring (Nexthop)",
   "kinds": [
-    "bar-widget"
+    "bar-widget",
+    "service"
   ],
   "entryPoints": {
-    "barWidget": "Panel.qml"
+    "barWidget": "Panel.qml",
+    "service": "Service.qml"
   },
   "barWidget": {
     "displayName": "Network Plus",
-    "description": "Network status, Wi-Fi management, connection details, and speed test history",
+    "description": "Network status, Wi-Fi management, connection details, speed test history, and quality monitoring",
     "category": "Network",
     "allowMultiple": false
   },

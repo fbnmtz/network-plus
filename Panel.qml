@@ -145,6 +145,7 @@ Panel {
     if (cfgShowDns) refreshDnsServers()
     root.egressIp = ""
     root.egressIpFetchedAt = 0
+    if (cfgEgressFetchEnabled && cfgShowEgressIp) refreshEgressIp(false)
   }
   readonly property var wifiDevice: findDevice(DeviceType.Wifi)
   readonly property var wifiNetworkObjects: wifiDevice && wifiDevice.networks ? wifiDevice.networks.values : []
@@ -218,15 +219,50 @@ Panel {
   }
   onCfgShowDnsChanged: if (cfgShowDns) refreshDnsServers()
   property bool cfgEgressFetchEnabled: false
+
+  // Quality monitoring (embedded Nexthop) - privacy-first defaults.
+  property bool qualityOpen: false
+  property bool qCfgMonitoringEnabled: false
+  property bool qCfgMeteredCare: true
+  property bool qCfgContentSpeed: false
+  property bool qCfgNotifyOutage: true
+  property bool qCfgUpdateCheck: false
+  property string qCfgInternetAnchor: "1.1.1.1"
+  property int qCfgProbeIntervalMs: 500
+  property int qCfgContentSpeedIntervalMin: 60
+  property string qCfgPeakEngine: "Auto"
+  property int qCfgPlanDownMbps: 0
+  property int qCfgPlanUpMbps: 0
+  property int qCfgHistoryDays: 7
+  property int qCfgThroughputWindowS: 3
+  readonly property var qualityConfig: ({
+    qualityMonitoringEnabled: qCfgMonitoringEnabled,
+    meteredCare: qCfgMeteredCare,
+    contentSpeed: qCfgContentSpeed,
+    notifyOutage: qCfgNotifyOutage,
+    updateCheck: qCfgUpdateCheck,
+    internetAnchor: qCfgInternetAnchor,
+    probeIntervalMs: qCfgProbeIntervalMs,
+    contentSpeedIntervalMin: qCfgContentSpeedIntervalMin,
+    peakEngine: qCfgPeakEngine,
+    planDownMbps: qCfgPlanDownMbps,
+    planUpMbps: qCfgPlanUpMbps,
+    historyDays: qCfgHistoryDays,
+    throughputWindowS: qCfgThroughputWindowS
+  })
   // Egress lookup runs only from an explicit click ("Fetch now"). Enabling
   // the toggle or restoring config must not contact an external service.
   onCfgShowEgressIpChanged: if (!cfgShowEgressIp) {
     egressIp = ""
     egressIpFetchedAt = 0
   }
-  onCfgEgressFetchEnabledChanged: if (!cfgEgressFetchEnabled) {
-    egressIp = ""
-    egressIpFetchedAt = 0
+  onCfgEgressFetchEnabledChanged: {
+    if (!cfgEgressFetchEnabled) {
+      egressIp = ""
+      egressIpFetchedAt = 0
+    } else {
+      refreshEgressIp(false)
+    }
   }
   property string manualIpAddress: ""
   property string manualPrefix: "24"
@@ -531,6 +567,7 @@ Panel {
       dnsIndex = idx >= 0 ? idx : 0
       syncBandIndex()
       cursorActive = hasCaptivePortal
+      if (cfgEgressFetchEnabled && cfgShowEgressIp) refreshEgressIp(false)
     } else {
       // Drop a restart armed by this open: without it a close/reopen inside
       // the 100ms window reuses the running timer and re-enables the scanner
@@ -846,10 +883,13 @@ Panel {
   }
 
   function refreshEgressIp(force) {
-    if (!cfgEgressFetchEnabled || !cfgShowEgressIp) return
+    if (!cfgShowEgressIp) return
+    // When disabled, only explicit user click (force) is allowed.
+    if (!cfgEgressFetchEnabled && !force) return
     if (egressIpProc.running) return
     var now = Date.now()
     if (!force && egressIpFetchedAt > 0 && (now - egressIpFetchedAt) < 120000 && egressIp !== "") return
+    egressIpProc.command = ["bash", scriptPath("egress-ip.sh"), root.effectiveInterface]
     egressIpProc.running = true
   }
 
@@ -1205,7 +1245,20 @@ Panel {
       speedtestPublicIp: cfgSpeedtestPublicIp,
       speedtestProvider: cfgSpeedtestProvider,
       speedtestAsn: cfgSpeedtestAsn,
-      speedtestSaveHistory: cfgSpeedtestSaveHistory
+      speedtestSaveHistory: cfgSpeedtestSaveHistory,
+      qualityMonitoringEnabled: qCfgMonitoringEnabled,
+      meteredCare: qCfgMeteredCare,
+      contentSpeed: qCfgContentSpeed,
+      notifyOutage: qCfgNotifyOutage,
+      updateCheck: qCfgUpdateCheck,
+      internetAnchor: qCfgInternetAnchor,
+      probeIntervalMs: qCfgProbeIntervalMs,
+      contentSpeedIntervalMin: qCfgContentSpeedIntervalMin,
+      peakEngine: qCfgPeakEngine,
+      planDownMbps: qCfgPlanDownMbps,
+      planUpMbps: qCfgPlanUpMbps,
+      historyDays: qCfgHistoryDays,
+      throughputWindowS: qCfgThroughputWindowS
     }
   }
 
@@ -1226,6 +1279,38 @@ Panel {
     if (typeof c.speedtestProvider === "boolean") cfgSpeedtestProvider = c.speedtestProvider
     if (typeof c.speedtestAsn === "boolean") cfgSpeedtestAsn = c.speedtestAsn
     if (typeof c.speedtestSaveHistory === "boolean") cfgSpeedtestSaveHistory = c.speedtestSaveHistory
+
+    // Quality monitoring (privacy-first defaults when missing).
+    if (typeof c.qualityMonitoringEnabled === "boolean") qCfgMonitoringEnabled = c.qualityMonitoringEnabled
+    if (typeof c.meteredCare === "boolean") qCfgMeteredCare = c.meteredCare
+    if (typeof c.contentSpeed === "boolean") qCfgContentSpeed = c.contentSpeed
+    if (typeof c.notifyOutage === "boolean") qCfgNotifyOutage = c.notifyOutage
+    if (typeof c.updateCheck === "boolean") qCfgUpdateCheck = c.updateCheck
+    if (typeof c.internetAnchor === "string" && c.internetAnchor.length > 0) qCfgInternetAnchor = c.internetAnchor
+    if (typeof c.probeIntervalMs === "number") qCfgProbeIntervalMs = Math.max(250, Math.min(5000, Math.round(c.probeIntervalMs)))
+    if (typeof c.contentSpeedIntervalMin === "number") qCfgContentSpeedIntervalMin = Math.max(15, Math.min(1440, Math.round(c.contentSpeedIntervalMin)))
+    if (typeof c.peakEngine === "string" && c.peakEngine.length > 0) qCfgPeakEngine = c.peakEngine
+    if (typeof c.planDownMbps === "number") qCfgPlanDownMbps = Math.max(0, Math.round(c.planDownMbps))
+    if (typeof c.planUpMbps === "number") qCfgPlanUpMbps = Math.max(0, Math.round(c.planUpMbps))
+    if (typeof c.historyDays === "number") qCfgHistoryDays = Math.max(1, Math.min(90, Math.round(c.historyDays)))
+    if (typeof c.throughputWindowS === "number") qCfgThroughputWindowS = Math.max(1, Math.min(60, Math.round(c.throughputWindowS)))
+  }
+
+  function setQualitySetting(key, value) {
+    if (key === "qualityMonitoringEnabled") qCfgMonitoringEnabled = !!value
+    else if (key === "meteredCare") qCfgMeteredCare = !!value
+    else if (key === "contentSpeed") qCfgContentSpeed = !!value
+    else if (key === "notifyOutage") qCfgNotifyOutage = !!value
+    else if (key === "updateCheck") qCfgUpdateCheck = !!value
+    else if (key === "internetAnchor") qCfgInternetAnchor = String(value || "1.1.1.1")
+    else if (key === "probeIntervalMs") qCfgProbeIntervalMs = Math.max(250, Math.min(5000, Math.round(Number(value) || 500)))
+    else if (key === "contentSpeedIntervalMin") qCfgContentSpeedIntervalMin = Math.max(15, Math.min(1440, Math.round(Number(value) || 60)))
+    else if (key === "peakEngine") qCfgPeakEngine = String(value || "Auto")
+    else if (key === "planDownMbps") qCfgPlanDownMbps = Math.max(0, Math.round(Number(value) || 0))
+    else if (key === "planUpMbps") qCfgPlanUpMbps = Math.max(0, Math.round(Number(value) || 0))
+    else if (key === "historyDays") qCfgHistoryDays = Math.max(1, Math.min(90, Math.round(Number(value) || 7)))
+    else if (key === "throughputWindowS") qCfgThroughputWindowS = Math.max(1, Math.min(60, Math.round(Number(value) || 3)))
+    saveConfig()
   }
 
   function saveConfig() {
@@ -2270,7 +2355,7 @@ Panel {
     open: root.opened
     onVisibleChanged: if (!visible && !root.opened) root.releaseScanner()
     focusTarget: panel.loadedContent
-    contentWidth: panel.fittedContentWidth(Style.space(480))
+    contentWidth: panel.fittedContentWidth(Style.space(root.qualityOpen ? 640 : 480))
     contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
 
     // Catches all unhandled keys for keyboard navigation. AfterItem priority
@@ -2388,6 +2473,7 @@ Panel {
 
       // ---------- Hero: network icon · SSID + state · actions ----------
       Item {
+        visible: !root.qualityOpen
         width: parent.width
         implicitHeight: Math.max(heroIcon.implicitHeight, heroLabels.implicitHeight, heroActions.implicitHeight)
 
@@ -2443,6 +2529,20 @@ Panel {
           }
 
           PanelActionButton {
+            id: qualityAction
+            iconText: "󰋼"
+            tooltipText: "Qualidade da conexão"
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            fontSize: Style.font.subtitle * 1.5
+            Layout.alignment: Qt.AlignVCenter
+            onClicked: {
+              root.qualityOpen = !root.qualityOpen
+              if (root.qualityOpen) root.configOpen = false
+            }
+          }
+
+          PanelActionButton {
             id: configAction
             iconText: "󰒓"
             tooltipText: strings.t("network.settings")
@@ -2450,7 +2550,10 @@ Panel {
             fontFamily: root.bar.fontFamily
             fontSize: Style.font.subtitle * 1.5
             Layout.alignment: Qt.AlignVCenter
-            onClicked: root.configOpen = !root.configOpen
+            onClicked: {
+              root.configOpen = !root.configOpen
+              if (root.configOpen) root.qualityOpen = false
+            }
           }
 
           ToggleSwitch {
@@ -2536,10 +2639,27 @@ Panel {
 
       }
 
+      Loader {
+        id: qualityLoader
+        width: parent.width
+        height: item ? item.implicitHeight : 0
+        active: root.qualityOpen
+        visible: active
+        source: active ? Qt.resolvedUrl("vendor/nexthop/NexthopView.qml") : ""
+        onLoaded: {
+          item.width = Qt.binding(function() { return qualityLoader.width })
+          item.bar = root.bar
+          item.pluginDir = root.pluginDir
+          item.qualityConfig = Qt.binding(function() { return root.qualityConfig })
+          item.qualitySettingRequested.connect(root.setQualitySetting)
+          item.closeRequested.connect(function() { root.qualityOpen = false })
+        }
+      }
+
       Item {
         id: ifaceSelector
         width: parent.width
-        visible: root.availableInterfaces.length > 1 && !root.configOpen
+        visible: !root.qualityOpen && root.availableInterfaces.length > 1 && !root.configOpen
         implicitHeight: useDropdown ? ifaceDropdown.implicitHeight : ifaceButtonsRow.implicitHeight
 
         readonly property bool useDropdown: ifaceButtonsRow.implicitWidth > width && width > 0
@@ -2640,12 +2760,12 @@ Panel {
       }
 
       PanelSeparator {
-        visible: root.configOpen
+        visible: root.configOpen && !root.qualityOpen
         foreground: root.bar.foreground
       }
 
       Column {
-        visible: root.configOpen
+        visible: root.configOpen && !root.qualityOpen
         width: parent.width
         spacing: Style.space(8)
 
@@ -2703,6 +2823,17 @@ Panel {
             horizontalPadding: Style.space(10)
             verticalPadding: Style.space(4)
             onClicked: root.configTab = "speedtest"
+          }
+          Button {
+            text: "Qualidade"
+            bordered: true
+            active: root.configTab === "quality"
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            fontSize: Style.font.caption
+            horizontalPadding: Style.space(10)
+            verticalPadding: Style.space(4)
+            onClicked: root.configTab = "quality"
           }
 
           Item { Layout.fillWidth: true }
@@ -3079,11 +3210,52 @@ Panel {
             }
           }
         }
+
+        Column {
+          visible: root.configTab === "quality"
+          width: parent.width
+          spacing: Style.space(8)
+
+          ConfigToggleRow {
+            label: "Habilitar monitoramento de qualidade"
+            checked: root.qCfgMonitoringEnabled
+            onToggled: { root.setQualitySetting("qualityMonitoringEnabled", !root.qCfgMonitoringEnabled) }
+          }
+
+          ConfigToggleRow {
+            label: "Medir velocidade automaticamente"
+            checked: root.qCfgContentSpeed
+            onToggled: { root.setQualitySetting("contentSpeed", !root.qCfgContentSpeed) }
+          }
+
+          ConfigToggleRow {
+            label: "Notificar quedas"
+            checked: root.qCfgNotifyOutage
+            onToggled: { root.setQualitySetting("notifyOutage", !root.qCfgNotifyOutage) }
+          }
+
+          ConfigToggleRow {
+            label: "Verificar atualizações do Nexthop"
+            checked: root.qCfgUpdateCheck
+            onToggled: { root.setQualitySetting("updateCheck", !root.qCfgUpdateCheck) }
+          }
+
+          Text {
+            textFormat: Text.PlainText
+            width: parent.width
+            wrapMode: Text.WordWrap
+            text: "Monitoramento desativado por padrão. Ao habilitar, o daemon local do Nexthop (vendorizado) roda para medir latência/qualidade."
+            color: root.bar.foreground
+            opacity: 0.6
+            font.family: root.bar.fontFamily
+            font.pixelSize: Style.font.caption
+          }
+        }
       }
 
       Button {
         id: portalAction
-        visible: root.hasCaptivePortal && !root.configOpen
+        visible: !root.qualityOpen && root.hasCaptivePortal && !root.configOpen
         width: parent.width
         text: strings.t("network.openCaptivePortal")
         iconText: "󰏌"
@@ -3107,7 +3279,7 @@ Panel {
         // Held while connected but before the details poll has answered
         // (just opened, or a switch that has just landed) as well as through
         // a switch, so the grid never drops out for a beat and comes back.
-        visible: !root.configOpen && (!!root.displayInfo.iface || !!root.info.iface || root.kind !== "disconnected" || root.switchingNetwork)
+        visible: !root.qualityOpen && !root.configOpen && (!!root.displayInfo.iface || !!root.info.iface || root.kind !== "disconnected" || root.switchingNetwork)
         width: parent.width
         spacing: Style.spacing.labelGap
 
@@ -3216,13 +3388,12 @@ Panel {
           DetailValue {
             visible: root.cfgShowEgressIp
             text: {
-              if (!root.cfgEgressFetchEnabled) return "--"
               if (root.egressIp) return root.egressIp
               return egressIpProc.running ? "..." : strings.t("network.egressIpFetch")
             }
-            copyable: !!root.egressIp && root.cfgEgressFetchEnabled
-            actionEnabled: root.cfgEgressFetchEnabled && !root.egressIp && !egressIpProc.running
-            tooltipText: !root.cfgEgressFetchEnabled ? strings.t("network.publicIpLookup") : (root.egressIp ? strings.t("network.copyEgressIp") : strings.t("network.egressIpFetchHint"))
+            copyable: !!root.egressIp
+            actionEnabled: !root.egressIp && !egressIpProc.running
+            tooltipText: root.egressIp ? strings.t("network.copyEgressIp") : strings.t("network.egressIpFetchHint")
             onActionClicked: root.refreshEgressIp(true)
           }
 
@@ -3354,7 +3525,7 @@ Panel {
       // }
 
       Column {
-        visible: root.canSelectBand
+        visible: !root.qualityOpen && root.canSelectBand
         width: parent.width
         spacing: Style.space(10)
 
@@ -3479,12 +3650,12 @@ Panel {
 
       // DNS provider selection.
       PanelSeparator {
-        visible: !root.configOpen
+        visible: !root.qualityOpen && !root.configOpen
         foreground: root.bar.foreground
       }
 
       Column {
-        visible: !root.configOpen
+        visible: !root.qualityOpen && !root.configOpen
         width: parent.width
         spacing: Style.space(10)
 
@@ -3582,7 +3753,7 @@ Panel {
 
       // Wi-Fi networks (only if a Wi-Fi station is available).
       PanelSeparator {
-        visible: root.wifiStationAvailable && !root.configOpen
+        visible: !root.qualityOpen && root.wifiStationAvailable && !root.configOpen
         foreground: root.bar.foreground
       }
 
@@ -3600,7 +3771,7 @@ Panel {
       // visible window.
       ListView {
         id: networkList
-        visible: root.wifiStationAvailable && !root.configOpen
+        visible: !root.qualityOpen && root.wifiStationAvailable && !root.configOpen
         width: parent.width
         height: Math.min(contentHeight, Style.space(252))
         spacing: Style.space(4)
