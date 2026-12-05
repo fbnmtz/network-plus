@@ -18,15 +18,11 @@ if [ -n "$dns" ]; then printf '%s' "$dns" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,
 con=$(timeout 2s nmcli -t -f NAME,DEVICE connection show --active 2>/dev/null | head -c 4096 | awk -F: -v d="$iface" '$2==d{print $1; exit}')
 [ -n "$con" ] || exit 1
 
-errfile=$(mktemp "${TMPDIR:-/tmp}/netplus-nmcli.XXXXXX" 2>/dev/null || printf '%s' "${TMPDIR:-/tmp}/netplus-nmcli.err")
-cleanup() { rm -f "$errfile"; }
-trap cleanup EXIT
-
 run_nm() {
   if [ "$(id -u)" -eq 0 ]; then
     timeout 20s "$@"
   else
-    timeout 20s "$@" 2>"$errfile" || timeout 120s pkexec "$@"
+    timeout 20s "$@" 2>/dev/null || timeout 120s pkexec "$@"
   fi
 }
 
