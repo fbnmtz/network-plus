@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "barstate.js" as BarState
 
@@ -30,8 +31,8 @@ Column {
   function scriptPath(name) { return pluginDir + "/scripts/" + name }
 
   // ---- palette -------------------------------------------------------------
-  readonly property color fg: bar ? bar.foreground : Color.popups.text
-  readonly property color dim: Color.muted
+  readonly property color fg: bar ? bar.foreground : Commons.Color.popups.text
+  readonly property color dim: Commons.Color.muted
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
   readonly property color okTone: "#9ece6a"
   readonly property color warnTone: "#e0af68"
@@ -60,7 +61,7 @@ Column {
     if (idx === null || idx === undefined) return dim
     if (idx >= 80) return okTone
     if (idx >= 50) return warnTone
-    return Color.urgent
+    return Commons.Color.urgent
   }
 
   // ---- settings bridge -----------------------------------------------------

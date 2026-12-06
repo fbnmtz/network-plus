@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 
 // Drop inside any control to make it keyboard-operable: the panel's Tab
 // handler collects every visible PwFocus in page order, draws this ring
@@ -26,6 +27,6 @@ Rectangle {
   radius: 5
   color: "transparent"
   border.width: kbFocused ? 2 : 0
-  border.color: Qt.rgba(Color.popups.text.r, Color.popups.text.g,
-                        Color.popups.text.b, 0.75)
+  border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g,
+                        Commons.Color.popups.text.b, 0.75)
 }

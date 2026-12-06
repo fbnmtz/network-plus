@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 
 // Pathwatch settings text field: label above, bordered input, error line
 // below. Commits on editingFinished (Enter or focus loss) when the text
@@ -28,8 +29,8 @@ Item {
   Text {
     id: labelText
     text: root.label
-    color: Qt.rgba(Color.popups.text.r, Color.popups.text.g,
-                   Color.popups.text.b, 0.56)
+    color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g,
+                   Commons.Color.popups.text.b, 0.56)
     font.pixelSize: 10
     font.weight: Font.Medium
     font.letterSpacing: 0.6
@@ -45,8 +46,8 @@ Item {
     color: "transparent"
     border.width: 1
     border.color: input.activeFocus
-      ? Qt.rgba(Color.popups.text.r, Color.popups.text.g, Color.popups.text.b, 0.6)
-      : Qt.rgba(Color.popups.text.r, Color.popups.text.g, Color.popups.text.b, 0.16)
+      ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.6)
+      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
 
     TextInput {
       id: input
@@ -55,7 +56,7 @@ Item {
       anchors.rightMargin: 8
       verticalAlignment: TextInput.AlignVCenter
       clip: true
-      color: Color.popups.text
+      color: Commons.Color.popups.text
       font.pixelSize: 13
       maximumLength: root.maxLength
       text: root.text
@@ -86,7 +87,7 @@ Item {
       Text {
         visible: input.text === "" && !input.activeFocus
         text: root.placeholder
-        color: Color.muted
+        color: Commons.Color.muted
         font.pixelSize: 13
         anchors.verticalCenter: parent.verticalCenter
       }

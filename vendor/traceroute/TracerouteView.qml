@@ -5,6 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "PwStates.js" as PwStates
 import "PwLabels.js" as PwLabels
@@ -30,7 +31,7 @@ Column {
 
   spacing: Style.space(12)
 
-  readonly property color fg: bar ? bar.foreground : Color.popups.text
+  readonly property color fg: bar ? bar.foreground : Commons.Color.popups.text
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
   Component.onDestruction: {
@@ -89,8 +90,8 @@ Column {
     return out
   }
 
-  readonly property color ink: Color.popups.text
-  readonly property color muted: Color.muted
+  readonly property color ink: Commons.Color.popups.text
+  readonly property color muted: Commons.Color.muted
 
   // Presentation tokens: `muted` alone is too faint over wallpaper
   // for anything that matters. Secondary carries metrics, IPs, navigation and actions;
@@ -2996,7 +2997,7 @@ Column {
                       visible: stairRow.degraded && node.kind !== "silent"
                       x: g.cx + 7; y: 1
                       width: 15; height: 15; radius: 7.5
-                      color: Color.popups.background
+                      color: Commons.Color.popups.background
                       PwStateGlyph {
                         anchors.centerIn: parent
                         status: node.state
@@ -3689,7 +3690,7 @@ Column {
               width: tipText.implicitWidth + 14
               height: 20
               radius: 4
-              color: Color.popups.background
+              color: Commons.Color.popups.background
               border.width: 1
               border.color: root.hairlineStrong
               Text {

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import qs.Commons
+import qs.Commons as Commons
 
 // A column that grows with its content up to maxHeight, then scrolls.
 // When it scrolls, the bar is always visible and the bottom edge fades
@@ -66,14 +67,14 @@ Item {
       contentItem: Rectangle {
         implicitWidth: 4
         radius: 2
-        color: Qt.rgba(Color.popups.text.r, Color.popups.text.g,
-                       Color.popups.text.b, 0.38)
+        color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g,
+                       Commons.Color.popups.text.b, 0.38)
       }
       background: Rectangle {
         implicitWidth: 4
         radius: 2
-        color: Qt.rgba(Color.popups.text.r, Color.popups.text.g,
-                       Color.popups.text.b, 0.06)
+        color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g,
+                       Commons.Color.popups.text.b, 0.06)
       }
     }
 
@@ -93,8 +94,8 @@ Item {
     anchors.bottom: parent.bottom
     height: 32
     gradient: Gradient {
-      GradientStop { position: 0.0; color: Qt.rgba(Color.popups.background.r, Color.popups.background.g, Color.popups.background.b, 0) }
-      GradientStop { position: 1.0; color: Color.popups.background }
+      GradientStop { position: 0.0; color: Qt.rgba(Commons.Color.popups.background.r, Commons.Color.popups.background.g, Commons.Color.popups.background.b, 0) }
+      GradientStop { position: 1.0; color: Commons.Color.popups.background }
     }
   }
 }

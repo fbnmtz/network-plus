@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 
 // The panel's secondary action button: 32 px, outlined, with
 // hover and pressed feedback and keyboard activation.
@@ -11,7 +12,7 @@ Rectangle {
   property bool busy: false
   signal clicked()
 
-  readonly property color ink: Color.popups.text
+  readonly property color ink: Commons.Color.popups.text
 
   Accessible.role: Accessible.Button
   Accessible.name: label

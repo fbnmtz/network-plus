@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 
 // Pathwatch settings stepper: label left, − value + right. One click is
 // one step and holding a button repeats; the button at min/max dims and
@@ -24,7 +25,7 @@ Item {
   signal editActive(bool on)
   signal released(int direction)
 
-  readonly property color ink: Color.popups.text
+  readonly property color ink: Commons.Color.popups.text
   readonly property bool editing: input.activeFocus
 
   // Long labels and hints wrap and set the row height.

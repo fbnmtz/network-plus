@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 
 // Pathwatch settings toggle: label left, sliding switch right. The whole
 // row is the click target.
@@ -34,14 +35,14 @@ Item {
       width: parent.width
       wrapMode: Text.WordWrap
       text: root.label
-      color: Color.popups.text
+      color: Commons.Color.popups.text
       font.pixelSize: 13
     }
     Text {
       visible: root.hint !== ""
       text: root.hint
-      color: Qt.rgba(Color.popups.text.r, Color.popups.text.g,
-                     Color.popups.text.b, 0.56)
+      color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g,
+                     Commons.Color.popups.text.b, 0.56)
       font.pixelSize: 11
       wrapMode: Text.WordWrap
       width: parent.width
@@ -55,7 +56,7 @@ Item {
     radius: 9
     anchors.right: parent.right
     anchors.verticalCenter: parent.verticalCenter
-    color: root.checked ? "#009E73" : Qt.rgba(Color.muted.r, Color.muted.g, Color.muted.b, 0.45)
+    color: root.checked ? "#009E73" : Qt.rgba(Commons.Color.muted.r, Commons.Color.muted.g, Commons.Color.muted.b, 0.45)
 
     Rectangle {
       width: 12
