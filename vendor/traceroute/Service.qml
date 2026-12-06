@@ -220,7 +220,7 @@ Item {
     // The patch goes over stdin, never argv: argv is
     // readable by every local user through /proc.
     saveProc.pending = JSON.stringify(obj)
-    saveProc.command = ["python3", root.daemonPath, "--apply-config", "-"]
+    saveProc.command = ["env", "PATHWATCH_STATE_DIR=" + root.stateDir, "PATHWATCH_CONFIG_DIR=" + root.configDir, "python3", root.daemonPath, "--apply-config", "-"]
     saveProc.running = true
     return true
   }
@@ -283,10 +283,20 @@ Item {
     stdout: StdioCollector { id: configOut }
     onExited: function(exitCode) {
       if (exitCode === 0) {
-        if (configOut.text !== root.lastConfigText) {
-          root.lastConfigText = configOut.text
-          root.applyConfig(configOut.text)
+        var text = configOut.text
+        if (text !== root.lastConfigText || !root.configLoaded) {
+          root.lastConfigText = text
+          root.applyConfig(text)
+          if (!root.configLoaded) {
+            // Empty or invalid config: bootstrap defaults so settings can add paths.
+            root.lastConfigText = "{}"
+            root.applyConfig("{}")
+          }
         }
+      } else if (!root.configLoaded) {
+        // Config file missing/unreadable: bootstrap defaults so settings can add paths.
+        root.lastConfigText = "{}"
+        root.applyConfig("{}")
       }
       if (root.configReloadPending) {
         root.configReloadPending = false
@@ -300,6 +310,7 @@ Item {
     id: saveProc
     property string pending: ""
     stdinEnabled: true
+    command: ["env", "PATHWATCH_STATE_DIR=" + root.stateDir, "PATHWATCH_CONFIG_DIR=" + root.configDir, "python3", root.daemonPath, "--apply-config", "-"]
     onStarted: {
       write(pending + "\n")
       pending = ""
