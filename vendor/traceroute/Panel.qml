@@ -175,7 +175,17 @@ Panel {
   function goBack() {
     if (page === "targetEdit") page = editReturnPage
     else if (page === "settings" || page === "detail") page = "list"
-    else root.close()
+    else root.backToHost()
+  }
+
+  function backToHost() {
+    var host = root.hostWidget
+    root.close()
+    if (host && host.controller && typeof host.controller.show === "function") {
+      host.controller.show()
+    } else if (host && typeof host.open === "function") {
+      host.open()
+    }
   }
 
   // ---- config draft -----------------------------------------------------
@@ -1469,13 +1479,35 @@ Panel {
         Item {
           width: parent.width
           height: 28
-          Text {
+          Row {
+            id: titleRow
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
-            text: "Pathwatch"
-            color: root.ink
-            font.pixelSize: 16
-            font.weight: Font.DemiBold
+            spacing: 8
+
+            Text {
+              visible: root.hostWidget !== null
+              anchors.verticalCenter: parent.verticalCenter
+              text: "󰁍"
+              color: listBackHover.hovered ? root.ink : root.secondary
+              font.pixelSize: 16
+              font.weight: Font.Medium
+              HoverHandler { id: listBackHover; cursorShape: Qt.PointingHandCursor }
+              MouseArea {
+                anchors.fill: parent
+                anchors.margins: -6
+                onClicked: root.goBack()
+              }
+              PwFocus { onActivated: root.goBack() }
+            }
+
+            Text {
+              anchors.verticalCenter: parent.verticalCenter
+              text: "Pathwatch"
+              color: root.ink
+              font.pixelSize: 16
+              font.weight: Font.DemiBold
+            }
           }
           Row {
             anchors.right: parent.right

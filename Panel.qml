@@ -4695,6 +4695,7 @@ Panel {
   function toggleTraceroutePanel() {
     if (!traceroutePanelLoader.active) {
       traceroutePanelLoader.active = true
+      root.close()
       return
     }
     var p = traceroutePanelLoader.item
@@ -4703,8 +4704,12 @@ Panel {
       var svc = root.bar && root.bar.shell ? root.bar.shell.serviceFor("fbnmtz.network-plus") : null
       p.pathService = svc ? svc.pathwatchService : null
     }
-    if (p.opened) p.close()
-    else p.open()
+    if (p.opened) {
+      p.close()
+    } else {
+      root.close()
+      p.open()
+    }
   }
 
   component InfoLabel: Text {
