@@ -223,6 +223,7 @@ Panel {
   // Quality monitoring (embedded Nexthop) - privacy-first defaults.
   property bool qualityOpen: false
   property bool tracerouteOpen: false
+  readonly property bool subViewOpen: qualityOpen || tracerouteOpen
   property bool qCfgMonitoringEnabled: false
   property bool qCfgMeteredCare: true
   property bool qCfgContentSpeed: false
@@ -2356,7 +2357,10 @@ Panel {
     open: root.opened
     onVisibleChanged: if (!visible && !root.opened) root.releaseScanner()
     focusTarget: panel.loadedContent
-    contentWidth: panel.fittedContentWidth(Style.space(root.qualityOpen ? 640 : 480))
+    contentWidth: panel.fittedContentWidth(
+      root.tracerouteOpen && tracerouteLoader.item && tracerouteLoader.item.devWidth > 0
+        ? tracerouteLoader.item.devWidth
+        : Style.space(root.subViewOpen ? 640 : 480))
     contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
 
     // Catches all unhandled keys for keyboard navigation. AfterItem priority
@@ -2367,11 +2371,16 @@ Panel {
       property alias heroMeta: heroMeta
       implicitHeight: column.implicitHeight
       anchors.fill: parent
-      // Freeze the cursor model while the inline password prompt is open;
+      // Freeze the cursor model while an inline text input is active;
       // the TextField inside owns input until Esc/Enter/Cancel.
-      blocked: root.passwordSsid !== ""
+      blocked: root.passwordSsid !== "" || (root.tracerouteOpen && !!tracerouteLoader.item && tracerouteLoader.item.inputActive)
 
       onMoveRequested: function(dx, dy) {
+        if (root.tracerouteOpen) {
+          if (tracerouteLoader.item) tracerouteLoader.item.handleMove(dx, dy)
+          return
+        }
+        if (root.qualityOpen) return
         if (!root.cursorActive) {
           root.cursorActive = true
           if (dy >= 0) return
@@ -2450,6 +2459,11 @@ Panel {
         }
       }
       onActivateRequested: {
+        if (root.tracerouteOpen) {
+          if (tracerouteLoader.item) tracerouteLoader.item.handleActivate()
+          return
+        }
+        if (root.qualityOpen) return
         if (root.cursorActive) {
           if (root.focusSection === "header") root.activateHeader()
           else if (root.focusSection === "portal") root.openCaptivePortal()
@@ -2458,9 +2472,32 @@ Panel {
           else root.activateSelected()
         }
       }
-      onCloseRequested: root.close()
-      onTabRequested: function(direction) { root.switchPanel(direction) }
+      onCloseRequested: {
+        if (root.tracerouteOpen) {
+          if (tracerouteLoader.item) tracerouteLoader.item.goBack()
+          else root.tracerouteOpen = false
+          return
+        }
+        if (root.qualityOpen) {
+          root.qualityOpen = false
+          return
+        }
+        root.close()
+      }
+      onTabRequested: function(direction) {
+        if (root.tracerouteOpen) {
+          if (tracerouteLoader.item) tracerouteLoader.item.moveFocus(direction)
+          return
+        }
+        if (root.qualityOpen) return
+        root.switchPanel(direction)
+      }
       onTextKey: function(t) {
+        if (root.tracerouteOpen) {
+          if (tracerouteLoader.item) tracerouteLoader.item.handleTextKey(t)
+          return
+        }
+        if (root.qualityOpen) return
         if (t === "r" || t === "R") root.refresh()
         else if (t === "w" || t === "W") root.toggleNetwork()
       }
@@ -2474,7 +2511,7 @@ Panel {
 
       // ---------- Hero: network icon · SSID + state · actions ----------
       Item {
-        visible: !root.qualityOpen
+        visible: !root.subViewOpen
         width: parent.width
         implicitHeight: Math.max(heroIcon.implicitHeight, heroLabels.implicitHeight, heroActions.implicitHeight)
 
@@ -2554,7 +2591,13 @@ Panel {
             fontFamily: root.bar.fontFamily
             fontSize: Style.font.subtitle * 1.5
             Layout.alignment: Qt.AlignVCenter
-            onClicked: root.toggleTraceroutePanel()
+            onClicked: {
+              root.tracerouteOpen = !root.tracerouteOpen
+              if (root.tracerouteOpen) {
+                root.configOpen = false
+                root.qualityOpen = false
+              }
+            }
           }
 
           PanelActionButton {
@@ -2675,10 +2718,31 @@ Panel {
         }
       }
 
+      Loader {
+        id: tracerouteLoader
+        width: parent.width
+        height: item ? item.implicitHeight : 0
+        active: root.tracerouteOpen
+        visible: active
+        source: active ? Qt.resolvedUrl("vendor/traceroute/TracerouteView.qml") : ""
+        onLoaded: {
+          item.width = Qt.binding(function() { return tracerouteLoader.width })
+          item.bar = root.bar
+          item.strings = strings
+          item.hostPanel = panel
+          item.pathService = Qt.binding(function() {
+            var svc = root.bar && root.bar.shell ? root.bar.shell.serviceFor("fbnmtz.network-plus") : null
+            return svc ? svc.tracerouteService : null
+          })
+          item.closeRequested.connect(function() { root.tracerouteOpen = false })
+          item.restoreFocusRequested.connect(function() { keyCatcher.forceActiveFocus() })
+        }
+      }
+
       Item {
         id: ifaceSelector
         width: parent.width
-        visible: !root.qualityOpen && root.availableInterfaces.length > 1 && !root.configOpen
+        visible: !root.subViewOpen && root.availableInterfaces.length > 1 && !root.configOpen
         implicitHeight: useDropdown ? ifaceDropdown.implicitHeight : ifaceButtonsRow.implicitHeight
 
         readonly property bool useDropdown: ifaceButtonsRow.implicitWidth > width && width > 0
@@ -2779,12 +2843,12 @@ Panel {
       }
 
       PanelSeparator {
-        visible: root.configOpen && !root.qualityOpen
+        visible: root.configOpen && !root.subViewOpen
         foreground: root.bar.foreground
       }
 
       Column {
-        visible: root.configOpen && !root.qualityOpen
+        visible: root.configOpen && !root.subViewOpen
         width: parent.width
         spacing: Style.space(8)
 
@@ -3274,7 +3338,7 @@ Panel {
 
       Button {
         id: portalAction
-        visible: !root.qualityOpen && root.hasCaptivePortal && !root.configOpen
+        visible: !root.subViewOpen && root.hasCaptivePortal && !root.configOpen
         width: parent.width
         text: strings.t("network.openCaptivePortal")
         iconText: "󰏌"
@@ -3298,7 +3362,7 @@ Panel {
         // Held while connected but before the details poll has answered
         // (just opened, or a switch that has just landed) as well as through
         // a switch, so the grid never drops out for a beat and comes back.
-        visible: !root.qualityOpen && !root.configOpen && (!!root.displayInfo.iface || !!root.info.iface || root.kind !== "disconnected" || root.switchingNetwork)
+        visible: !root.subViewOpen && !root.configOpen && (!!root.displayInfo.iface || !!root.info.iface || root.kind !== "disconnected" || root.switchingNetwork)
         width: parent.width
         spacing: Style.spacing.labelGap
 
@@ -3544,7 +3608,7 @@ Panel {
       // }
 
       Column {
-        visible: !root.qualityOpen && root.canSelectBand
+        visible: !root.subViewOpen && root.canSelectBand
         width: parent.width
         spacing: Style.space(10)
 
@@ -3669,12 +3733,12 @@ Panel {
 
       // DNS provider selection.
       PanelSeparator {
-        visible: !root.qualityOpen && !root.configOpen
+        visible: !root.subViewOpen && !root.configOpen
         foreground: root.bar.foreground
       }
 
       Column {
-        visible: !root.qualityOpen && !root.configOpen
+        visible: !root.subViewOpen && !root.configOpen
         width: parent.width
         spacing: Style.space(10)
 
@@ -3772,12 +3836,12 @@ Panel {
 
       // Wi-Fi networks (only if a Wi-Fi station is available).
       PanelSeparator {
-        visible: !root.qualityOpen && root.wifiStationAvailable && !root.configOpen
+        visible: !root.subViewOpen && root.wifiStationAvailable && !root.configOpen
         foreground: root.bar.foreground
       }
 
       PanelSectionHeader {
-        visible: root.wifiStationAvailable && root.scanning
+        visible: !root.subViewOpen && !root.configOpen && root.wifiStationAvailable && root.scanning
         text: strings.t("network.scanningWifi")
         foreground: root.bar.foreground
         fontFamily: root.bar.fontFamily
@@ -3790,7 +3854,7 @@ Panel {
       // visible window.
       ListView {
         id: networkList
-        visible: !root.qualityOpen && root.wifiStationAvailable && !root.configOpen
+        visible: !root.subViewOpen && root.wifiStationAvailable && !root.configOpen
         width: parent.width
         height: Math.min(contentHeight, Style.space(252))
         spacing: Style.space(4)
@@ -4671,44 +4735,6 @@ Panel {
       visible: valueMouse.containsMouse && (hoverText !== "" || valueMouse.enabled)
       text: hoverText !== "" ? hoverText : tooltipText
       fontFamily: root.bar.fontFamily
-    }
-  }
-
-  Loader {
-    id: traceroutePanelLoader
-    active: false
-    source: Qt.resolvedUrl("vendor/traceroute/Panel.qml")
-    onLoaded: {
-      if (item) {
-        if ("bar" in item) item.bar = root.bar
-        if ("anchorItem" in item) item.anchorItem = panel.anchorItem
-        if ("hostWidget" in item) item.hostWidget = root
-        if ("pathService" in item) {
-          var svc = root.bar && root.bar.shell ? root.bar.shell.serviceFor("fbnmtz.network-plus") : null
-          item.pathService = svc ? svc.pathwatchService : null
-        }
-        if (item.open) item.open()
-      }
-    }
-  }
-
-  function toggleTraceroutePanel() {
-    if (!traceroutePanelLoader.active) {
-      traceroutePanelLoader.active = true
-      root.close()
-      return
-    }
-    var p = traceroutePanelLoader.item
-    if (!p) return
-    if ("pathService" in p) {
-      var svc = root.bar && root.bar.shell ? root.bar.shell.serviceFor("fbnmtz.network-plus") : null
-      p.pathService = svc ? svc.pathwatchService : null
-    }
-    if (p.opened) {
-      p.close()
-    } else {
-      root.close()
-      p.open()
     }
   }
 

@@ -243,7 +243,7 @@ function extract(path, names) {
   return out;
 }
 const plugin = process.argv[2];
-const P = extract(plugin + "/Panel.qml",
+const P = extract(plugin + "/TracerouteView.qml",
   ["slugifyId", "daemonTargetIds", "defaultConfig",
    "defaultTargets", "normalizeConfig", "clone"]);
 const S = extract(plugin + "/Service.qml", ["applyConfig"]);
@@ -331,7 +331,7 @@ class TestPanelIdParity(unittest.TestCase):
         self.assertEqual(self.r["normRoundTrips"], 4)
 
     def test_no_blank_id_insertion_remains(self):
-        src = (PLUGIN / "Panel.qml").read_text()
+        src = (PLUGIN / "TracerouteView.qml").read_text()
         self.assertNotIn('entry.id = ""', src)
 
 

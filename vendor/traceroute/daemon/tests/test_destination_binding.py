@@ -201,7 +201,7 @@ function extract(path, names) {
   return out;
 }
 const plugin = process.argv[2];
-const P = extract(plugin + "/Panel.qml",
+const P = extract(plugin + "/TracerouteView.qml",
   ["slugifyId", "daemonTargetIds", "defaultConfig",
    "defaultTargets", "normalizeConfig", "clone"]);
 const root = { config: { sentinel: true }, configLoaded: false };

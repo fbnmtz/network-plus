@@ -178,7 +178,7 @@ class TestAllSilentDiscovery(unittest.TestCase):
 
 
 PANEL_QML = os.path.join(
-    os.path.dirname(__file__), "..", "..", "Panel.qml")
+    os.path.dirname(__file__), "..", "..", "TracerouteView.qml")
 
 
 @unittest.skipUnless(shutil.which("node"),

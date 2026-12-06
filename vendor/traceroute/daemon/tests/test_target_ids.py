@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import pathwatchd as pw
 
 PANEL_QML = os.path.join(
-    os.path.dirname(__file__), "..", "..", "Panel.qml")
+    os.path.dirname(__file__), "..", "..", "TracerouteView.qml")
 
 DEFAULT_IDS = ["gateway", "cloudflare", "google", "quad9"]
 CUSTOM = {"targets": [{"id": "mine", "name": "Mine", "host": "192.0.2.55"}]}

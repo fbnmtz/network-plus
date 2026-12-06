@@ -2,47 +2,40 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import Quickshell
 import qs.Commons
 import qs.Ui
 import "PwStates.js" as PwStates
 import "PwLabels.js" as PwLabels
 
-// The Pathwatch panel: three pages in one popout — Path List (glanceable
-// triage for up to 10 paths), Path Detail (one path expanded: strip,
-// segment bar, hop table, history, events), and Settings (shared
-// config.json editor, applied through the daemon's --apply-config mode).
-// Design history: CHANGELOG.md.
-//
-// The visible window is the KeyboardPanel below: qs.Ui.Panel only carries
-// the open/close state — a panel implementation must instantiate its own
-// KeyboardPanel (as the stock panels do) or nothing renders.
-Panel {
+// Embedded Traceroute view (formerly Pathwatch) for Network Plus.
+// Provides the three pages inline — Path List, Path Detail, and Settings
+// (shared config.json editor, applied through the daemon's --apply-config
+// mode) — inside Network Plus's KeyboardPanel, matching NexthopView.qml.
+Column {
   id: root
-  moduleName: "cokeandrice.pathwatch"
 
-  property var anchorItem: null
-  property var hostWidget: null
+  // Host provides these.
+  property var bar: null
+  property var strings: null
   property var pathService: null
+  property var hostPanel: null
+  signal closeRequested()
+  signal restoreFocusRequested()
 
-  // The bar identifies a panel by its bar widget, not by this nested item:
-  // the popout coordinator compares against the slot's activeItem.
-  readonly property var barIdentity: hostWidget || root
-
-  // Same screen/IPC wiring other plugin panels use: the panel registers its
-  // IPC target only on the main screen, so open/close routes correctly.
-  readonly property var panelScreen: anchorItem && anchorItem.QsWindow.window
-    ? anchorItem.QsWindow.window.screen : null
-  readonly property var mainScreen: {
-    var best = null
-    var screens = Quickshell.screens
-    for (var i = 0; i < screens.length; i++) {
-      if (!best || screens[i].width * screens[i].height > best.width * best.height)
-        best = screens[i]
-    }
-    return best
+  function tr(key, fallback) {
+    return (strings && typeof strings.t === "function") ? strings.t(key) : fallback
   }
-  ipcTarget: panelScreen && panelScreen === mainScreen ? moduleName : ""
+
+  spacing: Style.space(12)
+
+  readonly property color fg: bar ? bar.foreground : Color.popups.text
+  readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
+
+  Component.onDestruction: {
+    if (draftDirty) commitConfig()
+  }
 
   readonly property bool ready: !!pathService
     && pathService.initialized === true
@@ -175,17 +168,7 @@ Panel {
   function goBack() {
     if (page === "targetEdit") page = editReturnPage
     else if (page === "settings" || page === "detail") page = "list"
-    else root.backToHost()
-  }
-
-  function backToHost() {
-    var host = root.hostWidget
-    root.close()
-    if (host && host.controller && typeof host.controller.show === "function") {
-      host.controller.show()
-    } else if (host && typeof host.open === "function") {
-      host.open()
-    }
+    else root.closeRequested()
   }
 
   // ---- config draft -----------------------------------------------------
@@ -556,6 +539,7 @@ Panel {
 
   function focusables() {
     var list = []
+    if (page === "list") collectFocusables(hostHeader, list)
     collectFocusables(activeColumn, list)
     return list
   }
@@ -630,8 +614,53 @@ Panel {
 
   function releaseInput(direction) {
     inputActive = false
-    keyCatcher.forceActiveFocus()
+    root.restoreFocusRequested()
     if (direction) moveFocus(direction)
+  }
+
+  function handleMove(dx, dy) {
+    applyFocus()
+    if (dx !== 0 && focusItem) {
+      focusItem.pwAdjust(dx)
+      refreshFocus()
+      return
+    }
+    if (dy === 0) return
+    if (page === "detail") {
+      detailScroll.scrollBy(dy * 90)
+      return
+    }
+    if (page !== "list") {
+      activeScroll().scrollBy(dy * 90)
+      return
+    }
+    var rows = displayTargets
+    if (rows.length === 0) return
+    clearFocus()
+    var at = -1
+    for (var i = 0; i < rows.length; i++)
+      if (rows[i].id === listId) at = i
+    if (at < 0) at = 0
+    else if (keyNav) at = Math.max(0, Math.min(rows.length - 1, at + dy))
+    listId = rows[at].id
+    keyNav = true
+    var row = listRepeater.itemAt(at)
+    if (row) listScroll.ensureVisible(row)
+  }
+
+  function handleActivate() {
+    applyFocus()
+    if (focusItem) {
+      focusItem.pwActivate()
+      refreshFocus()
+      return
+    }
+    if (page === "list" && keyNav && listId !== "")
+      showDetail(listId)
+  }
+
+  function handleTextKey(t) {
+    if (t === "," && page === "list") showSettings()
   }
 
   // External config changes re-sync the draft when the user isn't editing.
@@ -944,9 +973,11 @@ Panel {
 
   // Content height the panel may use on this screen. Pages keep their
   // header fixed and give the rest to a PwScroll viewport.
+  readonly property real headerReserve: hostHeader.implicitHeight + root.spacing
   readonly property real maxBodyH: {
-    var avail = panel.availableCardHeight > 0
-      ? panel.availableCardHeight - panel.verticalContentInset : 760
+    var avail = hostPanel && hostPanel.availableCardHeight > 0
+      ? hostPanel.availableCardHeight - hostPanel.verticalContentInset - headerReserve
+      : 760 - headerReserve
     if (pathService && pathService.devHeight > 0)
       avail = Math.min(avail, pathService.devHeight)
     // Design units: the content is laid out at base size and scaled
@@ -1277,7 +1308,7 @@ Panel {
         + (es.since ? " at " + hhmm(es.since) : "") + ": "
         + (es.detail || fallbackReasonText(es.fallback_reason)) + ".")
     } else if (!tier1 && !tr.present) {
-      out.body.push("Install Trippy (trip) for per-hop loss; Pathwatch upgrades itself when it finds it.")
+      out.body.push("Install Trippy (trip) for per-hop loss; Traceroute upgrades itself when it finds it.")
     }
     return out
   }
@@ -1367,90 +1398,83 @@ Panel {
     return "a while ago"
   }
 
-  KeyboardPanel {
-    id: panel
-    anchorItem: root.anchorItem
-    owner: root.barIdentity
-    bar: root.bar
-    open: root.opened
-    focusTarget: keyCatcher
-    padding: Style.space(14)
-    contentWidth: panel.fittedContentWidth(root.devWidth > 0 ? root.devWidth
-      : Style.space(root.page === "detail" ? 560 : 520))
-    contentHeight: panel.fittedContentHeight(
-      (root.activeColumn.implicitHeight + 6) * zoom.k)
+  RowLayout {
+    id: hostHeader
+    width: parent.width
+    spacing: Style.space(8)
 
-    PanelKeyCatcher {
-      id: keyCatcher
-      anchors.fill: parent
-      blocked: root.inputActive
-      onCloseRequested: root.goBack()
-      onTabRequested: function(direction) { root.moveFocus(direction) }
-      onMoveRequested: function(dx, dy) {
-        root.applyFocus()
-        if (dx !== 0 && root.focusItem) {
-          root.focusItem.pwAdjust(dx)
-          root.refreshFocus()
-          return
-        }
-        if (dy === 0) return
-        if (root.page === "detail") {
-          // One viewport for the whole page.
-          detailScroll.scrollBy(dy * 90)
-          return
-        }
-        if (root.page !== "list") {
-          root.activeScroll().scrollBy(dy * 90)
-          return
-        }
-        var rows = root.displayTargets
-        if (rows.length === 0) return
-        // Row navigation and control focus are one model: arrows on the
-        // list take over from any Tab focus.
-        root.clearFocus()
-        var at = -1
-        for (var i = 0; i < rows.length; i++)
-          if (rows[i].id === root.listId) at = i
-        // The first press reveals the selection where it is; later
-        // presses move it.
-        if (at < 0) at = 0
-        else if (root.keyNav) at = Math.max(0, Math.min(rows.length - 1, at + dy))
-        root.listId = rows[at].id
-        root.keyNav = true
-        var row = listRepeater.itemAt(at)
-        if (row) listScroll.ensureVisible(row)
-      }
-      onActivateRequested: {
-        root.applyFocus()
-        if (root.focusItem) {
-          root.focusItem.pwActivate()
-          root.refreshFocus()
-          return
-        }
-        if (root.page === "list" && root.keyNav && root.listId !== "")
-          root.showDetail(root.listId)
-      }
-      onTextKey: function(t) {
-        if (t === "," && root.page === "list") root.showSettings()
-      }
+    Button {
+      text: root.tr("network.tracerouteBack", "Back")
+      iconText: "󰁍"
+      bordered: true
+      foreground: root.fg
+      fontFamily: root.fontFamily
+      fontSize: Style.font.caption
+      horizontalPadding: Style.space(10)
+      verticalPadding: Style.space(4)
+      onClicked: root.closeRequested()
+    }
 
-      // Follows the shell's text size: pages are laid out at
-      // the design base size (12) and the whole content is scaled by
-      // Style.fontScale, so text, rows, columns and the diagram grow or
-      // shrink together, like the rest of the shell.
-      Item {
-        id: zoom
-        readonly property real k: Math.max(0.5, Style.fontScale)
-        width: parent.width / k
-        height: parent.height / k
-        scale: k
-        transformOrigin: Item.TopLeft
+    Text {
+      Layout.fillWidth: true
+      textFormat: Text.PlainText
+      text: root.tr("network.tracerouteTitle", "Traceroute")
+      color: root.fg
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.title
+      font.bold: true
+      elide: Text.ElideRight
+    }
+
+    Text {
+      visible: root.page === "list" && !root.compact
+      textFormat: Text.PlainText
+      text: root.summaryText()
+      color: root.secondary
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+    }
+
+    Text {
+      visible: root.page === "list"
+      textFormat: Text.PlainText
+      text: "⚙ Settings"
+      color: settingsHover.hovered ? root.ink : root.secondary
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.bodySmall
+      HoverHandler { id: settingsHover; cursorShape: Qt.PointingHandCursor }
+      MouseArea {
+        anchors.fill: parent
+        anchors.margins: -4
+        onClicked: root.showSettings()
+      }
+      PwFocus { onActivated: root.showSettings() }
+    }
+  }
+
+  // Follows the shell's text size: pages are laid out at
+  // the design base size (12) and the whole content is scaled by
+  // Style.fontScale, so text, rows, columns and the diagram grow or
+  // shrink together, like the rest of the shell.
+  Item {
+    id: zoomHost
+    width: parent.width
+    implicitHeight: Math.ceil((root.activeColumn.implicitHeight + 6) * zoom.k)
+    height: implicitHeight
+
+    Item {
+      id: zoom
+      readonly property real k: Math.max(0.5, Style.fontScale)
+      width: zoomHost.width / k
+      height: zoomHost.height / k
+      scale: k
+      transformOrigin: Item.TopLeft
 
       // ============================ PATH LIST ============================
       Column {
         id: listPage
         visible: root.page === "list"
-        anchors.fill: parent
+        width: parent.width
         spacing: 4
 
         readonly property bool showMs: root.metricOn("endpointMs")
@@ -1472,66 +1496,6 @@ Panel {
             if (Math.abs(p.x - last.x) + Math.abs(p.y - last.y) > 3) {
               if (last.x >= 0) root.keyNav = false
               last = p
-            }
-          }
-        }
-
-        Item {
-          width: parent.width
-          height: 28
-          Row {
-            id: titleRow
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 8
-
-            Text {
-              visible: root.hostWidget !== null
-              anchors.verticalCenter: parent.verticalCenter
-              text: "󰁍"
-              color: listBackHover.hovered ? root.ink : root.secondary
-              font.pixelSize: 16
-              font.weight: Font.Medium
-              HoverHandler { id: listBackHover; cursorShape: Qt.PointingHandCursor }
-              MouseArea {
-                anchors.fill: parent
-                anchors.margins: -6
-                onClicked: root.goBack()
-              }
-              PwFocus { onActivated: root.goBack() }
-            }
-
-            Text {
-              anchors.verticalCenter: parent.verticalCenter
-              text: "Pathwatch"
-              color: root.ink
-              font.pixelSize: 16
-              font.weight: Font.DemiBold
-            }
-          }
-          Row {
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 14
-            Text {
-              visible: !root.compact
-              anchors.verticalCenter: parent.verticalCenter
-              text: root.summaryText()
-              color: root.secondary
-              font.pixelSize: 11
-            }
-            Text {
-              anchors.verticalCenter: parent.verticalCenter
-              text: "⚙ Settings"
-              color: settingsHover.hovered ? root.ink : root.secondary
-              font.pixelSize: 12
-              HoverHandler { id: settingsHover; cursorShape: Qt.PointingHandCursor }
-              MouseArea {
-                anchors.fill: parent
-                anchors.margins: -4
-                onClicked: root.showSettings()
-              }
-              PwFocus { onActivated: root.showSettings() }
             }
           }
         }
@@ -1732,7 +1696,7 @@ Panel {
                   : "Monitoring is using the default paths until it's fixed.")
                   + (pathService && pathService.configLoaded
                      ? " Saving from Settings writes a valid file."
-                     : " Fix it in a text editor \u2014 Pathwatch reloads it within a cycle.")
+                     : " Fix it in a text editor \u2014 Traceroute reloads it within a cycle.")
                 color: root.secondary
                 font.pixelSize: 11
               }
@@ -2046,7 +2010,7 @@ Panel {
       Column {
         id: detailPage
         visible: root.page === "detail"
-        anchors.fill: parent
+        width: parent.width
         spacing: 8
         property var t: root.selectedTarget()
         property bool legendOpen: false
@@ -2738,7 +2702,7 @@ Panel {
                       if (t.notYetMonitored)
                         return "This path is saved and waiting for its first measurements."
                       if (ps.word === "measuring")
-                        return "Pathwatch just started; the first probe cycle is running."
+                        return "Traceroute just started; the first probe cycle is running."
                     if (ps.kind === "recheck" && !t.recheck) {
                         if (t.endpoint_state === "unknown")
                           return "A new reading counts once a second sample agrees — the endpoint is sampled every cycle."
@@ -3150,7 +3114,7 @@ Panel {
                   text: "Each link label is the latency that leg added (segment Δ); a * marks an estimate across hops that didn't reply.\n"
                     + "A small gray ring is a silent hop. The dashed links around it are never counted against health on their own — routers often ignore probes.\n"
                     + "A dotted final link means the trace didn't reach the destination; the destination was measured separately by ping or TCP.\n"
-                    + "Basic tracing uses tracepath and ping (Tier 0). With Trippy installed, Pathwatch measures loss at every hop (Tier 1); a hop's loss counts only when the destination confirms it."
+                    + "Basic tracing uses tracepath and ping (Tier 0). With Trippy installed, Traceroute measures loss at every hop (Tier 1); a hop's loss counts only when the destination confirms it."
                   color: root.secondary
                   font.pixelSize: 11
                 }
@@ -3839,7 +3803,7 @@ Panel {
       Column {
         id: settingsPage
         visible: root.page === "settings"
-        anchors.fill: parent
+        width: parent.width
         spacing: 8
 
         Column {
@@ -4565,7 +4529,7 @@ Panel {
       Column {
         id: targetEditPage
         visible: root.page === "targetEdit"
-        anchors.fill: parent
+        width: parent.width
         spacing: 10
 
         Row {
@@ -4927,7 +4891,6 @@ Panel {
             width: parent.width
           }
         }
-      }
       }
     }
   }

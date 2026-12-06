@@ -110,7 +110,7 @@ function extract(path, names) {
   return out;
 }
 const plugin = process.argv[2];
-const P = extract(plugin + "/Panel.qml",
+const P = extract(plugin + "/TracerouteView.qml",
   ["slugifyId", "daemonTargetIds", "defaultTargets",
    "defaultConfig", "normalizeConfig"]);
 const results = {};

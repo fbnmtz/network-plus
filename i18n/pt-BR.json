@@ -158,5 +158,7 @@
   "network.qualityReportCopying": "Copiando relatório...",
   "network.qualityOffTitle": "Monitoramento de qualidade desativado",
   "network.qualityOffBody": "Ative na aba Configurações para executar o daemon local do Nexthop. Monitoramento e verificações externas de velocidade/atualização ficam desativados por padrão.",
-  "network.tracerouteTooltip": "Traceroute / Pathwatch"
+  "network.tracerouteTooltip": "Traceroute",
+  "network.tracerouteBack": "Voltar",
+  "network.tracerouteTitle": "Traceroute"
 }

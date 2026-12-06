@@ -2,10 +2,10 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 
-// Pathwatch's brain. Loaded once at shell startup, independent of the bar
-// widget, so probing continues with the panel closed. Supervises pathwatchd
-// (daemon/pathwatchd.py) and republishes its state.json snapshot as QML
-// properties; the bar widget and panel are thin readers of this service.
+// Traceroute's brain (formerly Pathwatch). Loaded once at shell startup,
+// independent of the bar widget, so probing continues with the panel closed.
+// Supervises pathwatchd (daemon/pathwatchd.py) and republishes its state.json
+// snapshot as QML properties; the embedded view is a thin reader of this service.
 Item {
   id: root
 
@@ -13,15 +13,15 @@ Item {
   property var manifest: null
 
   // Dev-only: force the panel card width to review compact layouts.
-  //   omarchy-shell cokeandrice.pathwatch.dev width 380
+  //   omarchy-shell fbnmtz.network-plus.traceroute.dev width 380
   // 0 restores the normal width. One shared value, so every bar's
   // panel instance follows it.
   property real devWidth: 0
   // ...and the usable body height, to review short screens:
-  //   omarchy-shell cokeandrice.pathwatch.dev height 360
+  //   omarchy-shell fbnmtz.network-plus.traceroute.dev height 360
   property real devHeight: 0
   IpcHandler {
-    target: "cokeandrice.pathwatch.dev"
+    target: "fbnmtz.network-plus.traceroute.dev"
     function width(arg: string): string {
       root.devWidth = Math.max(0, Number(arg) || 0)
       return "card " + (root.devWidth || "auto")

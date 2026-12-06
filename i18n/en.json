@@ -158,5 +158,7 @@
   "network.qualityReportCopying": "Copying report...",
   "network.qualityOffTitle": "Quality monitoring is off",
   "network.qualityOffBody": "Enable it in the Settings tab to run the local Nexthop daemon. Monitoring and external speed/update checks stay off by default.",
-  "network.tracerouteTooltip": "Traceroute / Pathwatch"
+  "network.tracerouteTooltip": "Traceroute",
+  "network.tracerouteBack": "Back",
+  "network.tracerouteTitle": "Traceroute"
 }
