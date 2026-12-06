@@ -1,8 +1,25 @@
 # Network Plus
 
-A network bar plugin for Omarchy, with connection status, Wi-Fi management, per-interface details, and speed test reports.
+[![GitHub Stars](https://img.shields.io/github/stars/fbnmtz/network-plus?style=flat-square&logo=github&color=f5c400)](https://github.com/fbnmtz/network-plus/stargazers)
+[![CodeFactor](https://www.codefactor.io/repository/github/fbnmtz/network-plus/badge?style=flat-square)](https://www.codefactor.io/repository/github/fbnmtz/network-plus)
+[![License: MIT](https://img.shields.io/github/license/fbnmtz/network-plus?style=flat-square&color=2ea44f)](LICENSE)
+[![Version](https://img.shields.io/badge/version-1.3.0-blue?style=flat-square)](manifest.json)
+[![Omarchy](https://img.shields.io/badge/Omarchy-4.5%20%2F%204.6%2B%20(Qt%206.12)-f5c400?style=flat-square)](https://omarchy.org)
+[![Last Commit](https://img.shields.io/github/last-commit/fbnmtz/network-plus?style=flat-square)](https://github.com/fbnmtz/network-plus/commits/main)
 
-![Preview](preview.png)
+![Network Plus — main panel, settings, and connection quality](preview.png)
+
+Network Plus is an enhanced network bar widget and diagnostic suite built from Omarchy's `omarchy.network` plugin. Monitor live throughput and latency across active interfaces (Wi-Fi, Ethernet, VPN, Tailscale), manage Wi-Fi networks and bands, switch DNS providers with saved Custom DNS profiles, configure DHCP or static IP per interface, run visual speed tests with detailed history, and opt in to embedded **Connection Quality (Nexthop)** and hop-by-hop **Traceroute (Pathwatch)** diagnostics — all inside a single keyboard-driven Omarchy panel.
+
+- **Plugin ID:** `fbnmtz.network-plus` (`1.3.0`)
+- **Kinds:** `bar-widget` (network panel) and `service` (opt-in background daemon supervisor)
+- **Cloned from:** `omarchy.network`
+- **State & config:**
+  - Plugin settings: `$XDG_STATE_HOME/omarchy/network-plus/config.json` (defaults to `~/.local/state/omarchy/network-plus/config.json`)
+  - Speed test history: `$XDG_STATE_HOME/omarchy/network-plus-speedtest.json`
+  - Hidden Wi-Fi SSIDs: `$XDG_STATE_HOME/omarchy/network-plus/hidden-ssids.json`
+  - Isolated Nexthop state: `$XDG_STATE_HOME/omarchy/network-plus/`
+  - Isolated Traceroute state & config: `$XDG_STATE_HOME/omarchy/network-plus/traceroute/` and `$XDG_CONFIG_HOME/omarchy/network-plus/traceroute/`
 
 ## Screenshots
 
@@ -10,101 +27,221 @@ A network bar plugin for Omarchy, with connection status, Wi-Fi management, per-
 | --- | --- |
 | ![Main panel](screenshots/main.png) | ![Quality / Nexthop](screenshots/nexthop.png) |
 
-| Speed test | Settings |
+| Traceroute | Speed test |
 | --- | --- |
-| ![Speed test](screenshots/speedtest.png) | ![Settings](screenshots/settings.png) |
+| ![Traceroute](screenshots/traceroute.png) | ![Speed test](screenshots/speedtest.png) |
 
-## Features
+### Settings views
 
-- **Connection status**: Wi-Fi, Ethernet, VPN/Tailscale, or disconnected, with upload/download rates in the bar.
-- **Wi-Fi management**: scan/connect/disconnect, hidden SSID support, hide/unhide networks (collapsed hidden section), band selection, and captive portal helper.
-- **Interface selector**: view details by active (UP) interface (Wi-Fi/Ethernet/VPN/Tailscale), with inactive interfaces filtered out (including Tailscale connection-state detection).
-- **Connection details**: IP, netmask, gateway, interface, MAC, transfer counters, ping, packet loss, DNS servers (DNS 1/2, IPv4), and current egress IP.
-- **Speed test reports**: download/upload test via `omarchy-network-speedtest`, with history and detail view including:
-  - Local/public IP, server, connection/interface
-  - Provider and ASN separated, with associated ASN IPv4 prefixes (best-effort)
-  - Ping, packet loss, duration, peak/avg, sample charts
-  - Wi-Fi signal, standard/band, link speed vs obtained speed
-  - Copyable report items, individual report deletion, and clear history
-- **DNS provider**: switch DNS provider from the panel (DHCP/Cloudflare/Google/AliDNS/Custom), with inline custom DNS input (validated IPv4) applied via `omarchy-dns`.
-- **Quality monitoring (embedded Nexthop)**: optional quality screen inside the panel (Overview/Latency/Speed/Wi-Fi/Apps/Events/Settings tabs) powered by vendored Nexthop. Disabled by default; enable it in plugin Settings > Quality or from the Quality screen.
-- **Settings panel**: configure visible fields, public IP lookup (opt-in), speed test privacy/collection options, network mode per selected interface (Automatic DHCP / Manual static IP), and Nexthop/quality monitoring options.
-- **Scripted actions**: panel actions run through local `scripts/` helpers (with timeout/output limits); no inline shell commands in QML/JS.
-- **Internationalization**: `i18n/en.json`, `i18n/pt-BR.json`.
+| Visible information | Network |
+| --- | --- |
+| ![Settings — Visible information](screenshots/settings.png) | ![Settings — Network](screenshots/settings-network.png) |
+
+| Custom DNS | Vendor › Speed Test |
+| --- | --- |
+| ![Settings — Custom DNS](screenshots/settings-custom-dns.png) | ![Settings — Vendor Speed Test](screenshots/settings-vendor-speedtest.png) |
+
+| Vendor › Quality | Vendor › Traceroute |
+| --- | --- |
+| ![Settings — Vendor Quality](screenshots/settings-vendor-quality.png) | ![Settings — Vendor Traceroute](screenshots/settings-vendor-traceroute.png) |
 
 ## Requirements
 
-- Omarchy 4.5 / 4.6+ with `omarchy-shell`
-- Omarchy network commands available on the system (`omarchy-network-status`, `omarchy-network-wifi`, `omarchy-network-band`, `omarchy-network-captive-portal`, `omarchy-network-speedtest`)
-- `jq`, `ip`, `nmcli`/NetworkManager (already expected in an Omarchy environment)
-- Optional for full functionality: `curl` (egress IP / speed test metadata), `python3` (ASN prefix parsing / embedded Nexthop quality monitoring), `tailscale` (Tailscale connection detection), `wl-copy` (copy actions)
+- Omarchy **4.5 / 4.6+ (Qt 6.12)** with the Quickshell-based Quattro shell (`omarchy-shell`) and Hyprland.
+- Standard Omarchy network helpers on `PATH`: `omarchy-network-status`, `omarchy-network-wifi`, `omarchy-network-band`, `omarchy-network-captive-portal`, `omarchy-network-speedtest`, `omarchy-dns`.
+- Base system tools: `bash`, `jq`, `ip`, `nmcli` / NetworkManager.
+- Optional tools for extended diagnostics:
+  - `curl` — opt-in egress IP lookup and speed test metadata
+  - `python3` — ASN prefix parsing, embedded Nexthop quality daemon, and embedded Traceroute daemon
+  - `ping` and `tracepath` — Traceroute basic hop-by-hop tracing (Tier 0)
+  - `trip` ([Trippy](https://trippy.cli.rs)) — optional Tier 1 per-hop packet loss and TCP tracing in Traceroute
+  - `tailscale` — Tailscale interface connection-state detection
+  - `wl-copy` — one-click copy to clipboard for IP, MAC, gateway, DNS, and reports
 
-## Privacy / External Services
+## Install
 
-- **Egress IP**: public IP lookup is opt-in (disabled by default).
-  - When **enabled** in Settings, the panel fetches the public IP automatically (on config load/enable, panel open, and interface changes; throttled).
-  - When **disabled**, the panel only fetches on an explicit user click on the public IP field ("Fetch now").
-  - Lookup endpoints: `https://api.ipify.org` (fallback `https://ifconfig.me`).
-- **Speed test metadata**: speed test external lookups are configurable in Settings (privacy-first defaults: disabled). When enabled, the test may query `https://ipinfo.io/json` for public IP/provider/location metadata and `https://api.bgpview.io` for ASN/prefix lookup.
-- **Speed test history**: local history saving is configurable in Settings; when disabling history saving, the UI offers to clear existing history.
-- **Quality monitoring (embedded Nexthop)**: disabled by default. When enabled by the user, a local daemon collects network quality/latency measurements. Automatic content-speed checks and update checks are also off by default and can be enabled separately in plugin Settings > Quality / the Quality screen. Embedded Nexthop state/config is stored under the plugin's own state directory (isolated from a standalone Nexthop installation).
-- DNS changes are applied locally through `omarchy-dns` (system configuration; custom DNS may prompt for authentication via the system flow).
-- Static IP changes are applied locally via `nmcli` for the selected interface (may prompt for authentication depending on system policy).
-
-## Installation
-
-From a public Git repository:
+From the public Git repository:
 
 ```bash
 omarchy plugin add https://github.com/fbnmtz/network-plus --enable
 ```
 
-Or manually, by cloning into the plugins directory:
+Or manually:
 
 ```bash
 git clone https://github.com/fbnmtz/network-plus ~/.config/omarchy/plugins/fbnmtz.network-plus
-omarchy plugin enable fbnmtz.network-plus
+omarchy-shell shell rescanPlugins
+omarchy plugin enable fbnmtz.network-plus --section right
 ```
 
-## Usage
+Validate the plugin folder at any time:
 
-- Add the **Network Plus** widget to the bar through Omarchy.
-- Click the icon to open the network panel.
-- Use the panel to view details, connect/disconnect Wi-Fi, select band, configure DNS, and run speed tests.
-- Use the **Quality** button (before Settings) to open the embedded Nexthop quality screen; use **Back** to return to the main panel.
-- Enable quality monitoring in **Settings > Quality** (or from the Quality screen) if you want Nexthop measurements to run.
+```bash
+omarchy plugin validate ~/.config/omarchy/plugins/fbnmtz.network-plus
+```
 
-## Removal
+## Structure
+
+- [`manifest.json`](manifest.json) — plugin metadata and entry points (`qml/Panel.qml`, `qml/Service.qml`)
+- `qml/` — plugin UI and background service components:
+  - [`qml/Panel.qml`](qml/Panel.qml) — main bar widget, popup panel, Wi-Fi/DNS/interface actions, and sub-view loaders
+  - [`qml/Service.qml`](qml/Service.qml) — background service supervising opt-in Nexthop and Traceroute daemons
+  - [`qml/SettingsView.qml`](qml/SettingsView.qml) — embedded Settings screen (`Visible information`, `Network`, `Custom DNS`, and `Vendor`)
+  - [`qml/TracerouteSettingsTab.qml`](qml/TracerouteSettingsTab.qml) — Traceroute settings tab (`Paths`, `Probing`, `Thresholds`, `Display`, `Export`)
+- `model/` — pure JavaScript data models, formatting, and config normalization:
+  - [`model/Model.js`](model/Model.js) — network status, Wi-Fi sorting, band labels, and throughput/ping formatters
+  - [`model/TracerouteConfig.js`](model/TracerouteConfig.js) — Traceroute config normalization, daemon-compatible target IDs, and host validation
+- `scripts/` — local shell helpers invoked via `Process` (no inline bash inside QML): status, interfaces, DNS, egress IP, speed test, DHCP/static IP, clipboard, state writes, and Nexthop helpers
+- `vendor/` — integrated third-party and modular UI packages:
+  - `vendor/speedtest/` — [`NetworkSpeedTestOverlay.qml`](vendor/speedtest/NetworkSpeedTestOverlay.qml) speed test gauges, history, and detailed report view
+  - `vendor/nexthop/` — vendored Nexthop daemon and embedded [`NexthopView.qml`](vendor/nexthop/NexthopView.qml) (MIT, Extreme Labs / x3me)
+  - `vendor/traceroute/` — vendored Pathwatch daemon (`daemon/pathwatchd.py`), service, tests, and embedded [`TracerouteView.qml`](vendor/traceroute/TracerouteView.qml) (Unlicense, CokeandRice)
+- `i18n/` — live translation catalogs (`en.json`, `pt-BR.json`)
+- [`CREDITS.md`](CREDITS.md) — licensing and attribution for vendored components
+
+## Bar widget & main panel (`fbnmtz.network-plus`)
+
+- **Bar indicator:** shows live connection state (Wi-Fi signal strength, Ethernet, limited/portal warning, or disconnected) and opens the popup panel on click.
+- **Header actions:** Wi-Fi QR code (`omarchy.wifiqr`), **Speed Test** overlay, **Connection Quality** (embedded Nexthop), **Traceroute** (embedded Pathwatch), **Settings**, and the Wi-Fi radio toggle switch.
+- **Interface selector:** switches details cleanly across active (`UP`) interfaces (`Wi-Fi`, `Ethernet`, `VPN`, `Tailscale`), filtering out inactive interfaces automatically.
+- **Connection details:** live ping, packet loss, receive/send throughput, total downloaded/uploaded bytes, IP address/netmask, gateway, interface name, MAC address, active DNS servers (DNS 1/2), and opt-in egress IP — every value supports click-to-copy.
+- **Wi-Fi band & networks:** automatic or pinned band selection (`2.4 GHz` / `5 GHz` / `6 GHz`), scan/connect/disconnect/forget, passphrase prompt, hidden SSID support, collapsible hidden-networks list, and captive-portal sign-in banner.
+- **DNS provider bar:** one-click switching between `DHCP`, `Cloudflare`, `Google` (or `AliDNS` in CN region), and `Custom`. Selecting **Custom** reveals a dropdown of saved profiles from **Settings → Custom DNS** alongside the manual IPv4 input field.
+- **Keyboard navigation:** full `j`/`k`/`h`/`l`/arrows, `Enter`/`Space`, `Tab`, `r` (refresh), `w` (toggle Wi-Fi), and `Esc` (step back from any embedded sub-view or close panel).
+
+### IPC commands
+
+```bash
+omarchy-shell fbnmtz.network-plus open
+omarchy-shell fbnmtz.network-plus close
+omarchy-shell fbnmtz.network-plus toggle
+omarchy-shell fbnmtz.network-plus toggleNetwork
+omarchy-shell fbnmtz.network-plus showMain
+omarchy-shell fbnmtz.network-plus showQuality
+omarchy-shell fbnmtz.network-plus showTraceroute
+omarchy-shell fbnmtz.network-plus showSettings visibility ""
+omarchy-shell fbnmtz.network-plus showSettings customdns ""
+omarchy-shell fbnmtz.network-plus showSettings vendor traceroute
+omarchy-shell fbnmtz.network-plus showQr
+omarchy-shell fbnmtz.network-plus speedTest
+omarchy-shell fbnmtz.network-plus closeSpeedTest
+omarchy-shell fbnmtz.network-plus openCaptivePortal
+omarchy-shell fbnmtz.network-plus checkConnectivity
+```
+
+## Settings panel (`qml/SettingsView.qml`)
+
+Click the gear icon (**Settings**) to open the embedded settings screen with consistent **Back** / `Esc` navigation, icon tabs, and grouped surface cards:
+
+| Tab | What you configure |
+| --- | --- |
+| **Visible information** | Toggle individual main-panel rows grouped into **Metrics & Transfer** (`Ping / Packet Loss`, `Receiving / Sending`, `Downloaded / Uploaded`) and **Connection Details** (`IP / Netmask`, `Gateway`, `Interface / MAC`, `DNS`, `Egress IP`). |
+| **Network** | Opt-in **Public IP lookup** (with manual fetch action), target **interface selector**, and **Automatic (DHCP)** vs **Manual static IP** (`IP address`, `CIDR prefix`, `Gateway`, optional `DNS`) with subnet validation and an explicit confirmation card before applying via `nmcli`. |
+| **Custom DNS** | Create, edit, and remove up to 20 named custom DNS profiles (**Name**, **DNS 1**, optional **DNS 2**). Saved profiles appear in a dropdown whenever **Custom** is chosen in the main panel's DNS section. |
+| **Vendor** | Mirrors the `vendor/` directory with three sub-tabs: **Speed Test** (opt-in public IP / provider / ASN metadata collection and history toggle with clear prompt), **Quality** (Nexthop opt-in daemon, automatic speed checks, outage notifications, update checks), and **Traceroute** (opt-in daemon toggle pinned at top + compact sub-tabs: `Paths`, `Probing`, `Thresholds`, `Display`, and `Export`). |
+
+## Vendored modules (`vendor/`)
+
+### Speed Test (`vendor/speedtest/`)
+
+Centered dual-gauge overlay powered by `omarchy-network-speedtest` with live download/upload needles, sample charts, persistent history, and a per-run detail screen showing server info, local/public IP, provider, ASN + IPv4 prefixes (best-effort), Wi-Fi standard/band, link speed comparison, copyable items, single-entry deletion, and clear history.
+
+### Connection Quality (`vendor/nexthop/`)
+
+Embedded inline inside the Network Plus panel with a **Back** header and 7 tabs (`Overview`, `Latency`, `Speed`, `Wi-Fi`, `Apps`, `Events`, `Settings`). **Disabled by default**; enable it from **Settings → Vendor → Quality** or directly from the Quality off-state card. All Nexthop daemon state is isolated under the plugin's own state directory so it never conflicts with a standalone Nexthop install.
+
+### Traceroute (`vendor/traceroute/`)
+
+Embedded hop-by-hop route diagnostics (vendored from Pathwatch) with a **Back** header, **Path List**, and **Path Detail** (interactive serpentine hop diagram, segment delta capsules, hop table, 60-cycle latency history, and event log). **Disabled by default**; enable it from **Settings → Vendor → Traceroute** or directly from the Traceroute off-state card.
+
+- **Tier 0 (default):** uses `ping` and `tracepath` for endpoint RTT/loss and per-hop latency.
+- **Tier 1 (automatic upgrade):** if `trip` (Trippy) is installed with `cap_net_raw+p`, upgrades automatically to measure confirmed per-hop packet loss and TCP path tracing.
+- **Configuration & incident export:** managed in **Settings → Vendor → Traceroute** across five scroll-free sub-tabs (`Paths`, `Probing`, `Thresholds`, `Display`, `Export`) with debounced auto-save and one-click ISP incident JSON export.
+
+## Configuration (`config.json`)
+
+Settings are stored in `$XDG_STATE_HOME/omarchy/network-plus/config.json` with privacy-first defaults (external lookups and background daemons stay off until explicitly enabled):
+
+```json
+{
+  "showPing": true,
+  "showRates": true,
+  "showTransfer": true,
+  "showIp": true,
+  "showNetmask": true,
+  "showGateway": true,
+  "showInterface": true,
+  "showMac": true,
+  "showDns": true,
+  "showEgressIp": true,
+  "egressFetchEnabled": false,
+  "customDnsProfiles": [
+    { "id": "dns-1", "name": "Quad9", "dns1": "9.9.9.9", "dns2": "149.112.112.112" }
+  ],
+  "speedtestPublicIp": false,
+  "speedtestProvider": false,
+  "speedtestAsn": false,
+  "speedtestSaveHistory": true,
+  "qualityMonitoringEnabled": false,
+  "tracerouteMonitoringEnabled": false,
+  "meteredCare": true,
+  "contentSpeed": false,
+  "notifyOutage": true,
+  "updateCheck": false,
+  "internetAnchor": "1.1.1.1",
+  "probeIntervalMs": 500,
+  "contentSpeedIntervalMin": 60,
+  "peakEngine": "Auto",
+  "planDownMbps": 0,
+  "planUpMbps": 0,
+  "historyDays": 7,
+  "throughputWindowS": 3
+}
+```
+
+## Privacy & External Services
+
+- **Egress IP:** opt-in (disabled by default). When disabled, external lookup runs only on an explicit click (`Click to fetch`). Endpoints: `https://api.ipify.org` (fallback `https://ifconfig.me`).
+- **Speed test metadata:** disabled by default. When opted in under **Settings → Vendor → Speed Test**, queries `https://ipinfo.io/json` (public IP/provider/location) and `https://api.bgpview.io` (ASN/IPv4 prefixes).
+- **Quality monitoring (Nexthop):** disabled by default. Automatic content-speed tests and update checks are also off by default.
+- **Traceroute monitoring (Pathwatch):** disabled by default. When enabled, probes only the configured targets locally via `ping`/`tracepath` (or `trip`).
+- **System network changes:** DNS updates run locally via `omarchy-dns` and DHCP/static IP updates run locally via `nmcli` (may prompt for system authentication depending on polkit policy).
+- **Qt 6.12 / UI safety:** all QML files use qualified `Commons.Color.*` imports, explicit `Text.PlainText` formatting on display text, and bounded script helpers under `scripts/`.
+
+## Test & validate
+
+```bash
+# Validate plugin manifest and directory rules
+omarchy plugin validate ~/.config/omarchy/plugins/fbnmtz.network-plus
+
+# Lint QML files against Omarchy shell modules
+/usr/lib/qt6/bin/qmllint -I "$OMARCHY_PATH/shell" \
+  ~/.config/omarchy/plugins/fbnmtz.network-plus/qml/*.qml
+
+# Run vendored Traceroute daemon and config contract tests (145 tests)
+PYTHONDONTWRITEBYTECODE=1 \
+  PATHWATCH_CONFIG_DIR=/tmp/pw-test-cfg \
+  PATHWATCH_STATE_DIR=/tmp/pw-test-state \
+  python3 -m unittest discover -s ~/.config/omarchy/plugins/fbnmtz.network-plus/vendor/traceroute/daemon/tests
+
+# Reload plugins or restart the shell after edits
+omarchy-shell shell rescanPlugins
+omarchy-restart-shell
+```
+
+## Remove
 
 ```bash
 omarchy plugin disable fbnmtz.network-plus
 omarchy plugin remove fbnmtz.network-plus --yes
 ```
 
-If installed manually, also remove the directory:
+If installed manually:
 
 ```bash
 rm -rf ~/.config/omarchy/plugins/fbnmtz.network-plus
 ```
 
-## Structure
+## Origin, credits & license
 
-- `manifest.json` — plugin metadata
-- `Panel.qml` — bar widget/panel
-- `Service.qml` — optional background service (starts vendored Nexthop daemon only when quality monitoring is enabled)
-- `NetworkSpeedTestOverlay.qml` — speed test overlay, history, and report detail view
-- `Model.js` — data logic and formatting
-- `scripts/` — shell helpers used by the panel (status, DNS, egress IP, speed test, config/network mode, clipboard, Nexthop helpers)
-- `vendor/nexthop/` — vendored Nexthop daemon/UI components (MIT, Extreme Labs / x3me)
-- `i18n/` — translation catalogs
-- `preview.png` — widget preview
-- `LICENSE` — MIT license
-- `CREDITS.md` — attribution for vendored components
-
-## Credits
-
-See [CREDITS.md](CREDITS.md).
-
-## License
-
-[MIT](LICENSE)
+Network Plus's own code is MIT licensed — see [`LICENSE`](LICENSE). Derived from Omarchy's `omarchy.network` plugin. Attribution and licenses for vendored components (**Nexthop** and **Pathwatch**) are documented in [`CREDITS.md`](CREDITS.md).

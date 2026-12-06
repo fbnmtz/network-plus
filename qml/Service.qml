@@ -10,7 +10,7 @@ Item {
   id: root
 
   readonly property string pluginDir:
-    decodeURIComponent(Qt.resolvedUrl(".").toString())
+    decodeURIComponent(Qt.resolvedUrl("..").toString())
       .replace(/^file:\/\//, "").replace(/\/$/, "")
   function scriptPath(name) { return pluginDir + "/scripts/" + name }
 
@@ -19,6 +19,7 @@ Item {
     + "/omarchy/network-plus/config.json"
 
   property bool monitoringEnabled: false
+  property bool tracerouteMonitoringEnabled: false
   property string lastDaemonConfigJson: ""
   property int failures: 0
 
@@ -28,7 +29,10 @@ Item {
   Loader {
     id: tracerouteServiceLoader
     active: true
-    source: Qt.resolvedUrl("vendor/traceroute/Service.qml")
+    source: Qt.resolvedUrl("../vendor/traceroute/Service.qml")
+    onLoaded: {
+      if (item) item.monitoringEnabled = Qt.binding(function() { return root.tracerouteMonitoringEnabled })
+    }
   }
 
   function asBool(v, fallback) { return typeof v === "boolean" ? v : fallback }
@@ -76,7 +80,10 @@ Item {
     preload: true
     blockAllReads: true
     onLoaded: root.applyConfig(text())
-    onLoadFailed: root.monitoringEnabled = false
+    onLoadFailed: {
+      root.monitoringEnabled = false
+      root.tracerouteMonitoringEnabled = false
+    }
   }
 
   FileView {
@@ -92,6 +99,7 @@ Item {
     var cfg = {}
     try { cfg = JSON.parse(String(raw || "")) } catch (e) { cfg = {} }
     root.monitoringEnabled = cfg.qualityMonitoringEnabled === true
+    root.tracerouteMonitoringEnabled = cfg.tracerouteMonitoringEnabled === true
     if (root.monitoringEnabled) syncDaemonConfig(cfg)
   }
 

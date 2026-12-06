@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "fbnmtz.network-plus",
   "name": "Network Plus",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "author": "fbnmtz",
   "license": "MIT",
   "description": "Network status, Wi-Fi management, connection details, speed test history, and embedded quality monitoring (Nexthop)",
@@ -11,8 +11,8 @@
     "service"
   ],
   "entryPoints": {
-    "barWidget": "Panel.qml",
-    "service": "Service.qml"
+    "barWidget": "qml/Panel.qml",
+    "service": "qml/Service.qml"
   },
   "barWidget": {
     "displayName": "Network Plus",

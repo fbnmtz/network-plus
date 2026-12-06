@@ -22,8 +22,11 @@ Column {
   property var strings: null
   property var pathService: null
   property var hostPanel: null
+  property bool monitoringEnabled: false
   signal closeRequested()
   signal restoreFocusRequested()
+  signal openSettingsRequested()
+  signal enableMonitoringRequested()
 
   function tr(key, fallback) {
     return (strings && typeof strings.t === "function") ? strings.t(key) : fallback
@@ -33,10 +36,6 @@ Column {
 
   readonly property color fg: bar ? bar.foreground : Commons.Color.popups.text
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
-
-  Component.onDestruction: {
-    if (draftDirty) commitConfig()
-  }
 
   readonly property bool ready: !!pathService
     && pathService.initialized === true
@@ -103,51 +102,18 @@ Column {
   readonly property color hairlineStrong: Qt.rgba(ink.r, ink.g, ink.b, 0.16)
 
   // ---- page state -------------------------------------------------------
-  property string page: "list" // list | detail | settings | targetEdit
+  property string page: "list" // list | detail
   property string selectedTargetId: ""
   property int listIndex: 0
   // Keyboard selection follows the target, not the row position, so a
   // reorder between cycles never moves it to a different path.
   property string listId: ""
   property bool inputActive: false
-  property string confirmingRemoveId: ""
-  property var editTarget: null
-  property bool editingNew: false
-  // Where the editor returns: a first path added from the
-  // empty list goes back to the list, where it shows as pending.
-  property string editReturnPage: "settings"
-  property bool editAdvanced: false
   readonly property int configuredCount: ready && pathService.configLoaded
     && pathService.config && Array.isArray(pathService.config.targets)
     ? pathService.config.targets.length : -1
-  property string hostError: ""
 
-  function openTargetEdit(id) {
-    ensureDraft()
-    if (draftConfig === null) return
-    editReturnPage = page === "list" ? "list" : "settings"
-    editingNew = (id === "")
-    selectedTargetId = id
-    hostError = ""
-    if (editingNew) {
-      editTarget = { "id": "", "name": "", "host": "", "enabled": true }
-    } else {
-      var found = null
-      var list = draftConfig ? (draftConfig.targets || []) : []
-      for (var i = 0; i < list.length; i++)
-        if (list[i].id === id) { found = list[i]; break }
-      editTarget = found ? clone(found)
-        : { "id": id, "name": "", "host": "", "enabled": true }
-    }
-    // Open when the path already overrides thresholds; closing the
-    // disclosure keeps the values.
-    editAdvanced = !!(editTarget && editTarget.thresholds)
-    page = "targetEdit"
-  }
-
-  readonly property Item activeColumn: page === "detail" ? detailPage
-    : page === "settings" ? settingsPage
-    : page === "targetEdit" ? targetEditPage : listPage
+  readonly property Item activeColumn: page === "detail" ? detailPage : listPage
 
   function showList() { page = "list" }
   function showDetail(id) {
@@ -162,28 +128,14 @@ Column {
     detailScroll.scrollToTop()
   }
   function showSettings() {
-    ensureDraft()
-    page = "settings"
-    settingsScroll.scrollToTop()
+    root.openSettingsRequested()
   }
   function goBack() {
-    if (page === "targetEdit") page = editReturnPage
-    else if (page === "settings" || page === "detail") page = "list"
+    if (page === "detail") page = "list"
     else root.closeRequested()
   }
 
-  // ---- config draft -----------------------------------------------------
-  property var draftConfig: null
-  property bool draftDirty: false
-  property bool saveError: false
-  property int saveRetries: 0
-  // Save acknowledgement follows the write itself; whether
-  // the daemon has picked the change up is reported separately.
-  property bool justSaved: false
-  property int savedVersion: -1
-  property var pendingSaveDraft: null
-  property string exportNote: ""
-  property int versionAtDraft: -1
+  // ---- config normalization helpers (also used by daemon unit tests) ----
 
   function clone(o) { return o ? JSON.parse(JSON.stringify(o)) : {} }
 
@@ -203,23 +155,6 @@ Column {
         "worstHop": true, "since": false
       },
       "bar": { "showWorstMs": false }
-    }
-  }
-
-  function daemonVersion() {
-    var d = pathService ? pathService.daemonInfo : null
-    return d && d.config_version !== undefined ? d.config_version : -1
-  }
-
-  function ensureDraft() {
-    // The draft exists only once the real config has loaded: drafting
-    // from built-in defaults and autosaving them
-    // would wipe the user's paths if a setting changed before the load
-    // finished — or ever, when the config file fails to parse.
-    if (draftConfig === null && pathService && pathService.configLoaded) {
-      draftConfig = normalizeConfig(clone(pathService.config))
-      draftDirty = false
-      versionAtDraft = daemonVersion()
     }
   }
 
@@ -444,14 +379,6 @@ Column {
     return ""
   }
 
-  function setDraft(d) {
-    draftConfig = d
-    draftDirty = true
-    justSaved = false
-    saveRetries = 0
-    commitTimer.restart()
-  }
-
   // The config file in the user's editor (xdg-open), argv-safe.
   function openConfigFile() {
     if (pathService && pathService.configPath)
@@ -459,44 +386,9 @@ Column {
   }
 
   function addFirstPath() {
-    ensureDraft()
-    if (draftConfig) openTargetEdit("")
+    root.openSettingsRequested()
   }
 
-  function retrySave() {
-    saveRetries = 0
-    saveError = false
-    commitConfig()
-  }
-
-  function saveStatusText() {
-    if (saveError)
-      return saveRetries >= 3 ? "Couldn't save" : "Save failed \u2014 retrying\u2026"
-    if (draftDirty) return "Saving\u2026"
-    if (justSaved)
-      return daemonVersion() > savedVersion ? "\u2713 Saved \u00b7 applied"
-        : "\u2713 Saved \u00b7 applies next cycle"
-    return ""
-  }
-
-  function commitConfig() {
-    if (!pathService || draftConfig === null || !pathService.configLoaded)
-      return
-    // The draft stays dirty until the save process reports success
-    // (onConfigSaveFinished) — clearing it here, at start, made a
-    // failed write indistinguishable from a saved one.
-    if (pathService.saveConfig(draftConfig)) pendingSaveDraft = draftConfig
-    else commitTimer.restart()
-  }
-
-  Timer {
-    id: commitTimer
-    interval: 300
-    onTriggered: root.commitConfig()
-  }
-
-  // Leaving the editor flushes a pending save immediately instead of
-  // trusting the debounce timer to win the race.
   // Keyboard position survives a round trip: leaving a page
   // remembers its focused control; coming back restores it, so Back
   // never restarts Tab navigation at the page header.
@@ -518,8 +410,6 @@ Column {
         if (root.focusItem) root.ensureFocusVisible(root.focusItem)
       })
     }
-    if (page !== "settings" && page !== "targetEdit" && draftDirty)
-      commitConfig()
   }
 
   // ---- keyboard focus ---------------------------------------------------
@@ -590,19 +480,12 @@ Column {
   }
 
   function ensureFocusVisible(item) {
-    var views = [listScroll, detailScroll,
-                 settingsScroll, editScroll]
+    var views = [listScroll, detailScroll]
     for (var i = 0; i < views.length; i++) views[i].ensureVisible(item)
   }
 
-  onDraftConfigChanged: refreshFocus()
-  onConfirmingRemoveIdChanged: refreshFocus()
-  onEditTargetChanged: refreshFocus()
-
   function activeScroll() {
-    return page === "detail" ? detailScroll
-      : page === "settings" ? settingsScroll
-      : page === "targetEdit" ? editScroll : listScroll
+    return page === "detail" ? detailScroll : listScroll
   }
 
   // A field focused by mouse becomes the keyboard position too, so Tab
@@ -664,57 +547,8 @@ Column {
     if (t === "," && page === "list") showSettings()
   }
 
-  // External config changes re-sync the draft when the user isn't editing.
   Connections {
     target: root.pathService
-    function onConfigLoadedChanged() {
-      // applyConfig assigns config (firing onConfigChanged) BEFORE
-      // configLoaded flips true, and ensureDraft rightly refuses to
-      // clone before load — so the draft is (re)attempted here too,
-      // or Settings opened during the first read stays locked on
-      // "Loading configuration…".
-      if (root.pathService.configLoaded && root.draftConfig === null)
-        root.ensureDraft()
-    }
-    function onConfigChanged() {
-      if (root.draftConfig === null) root.ensureDraft()
-      if (root.page !== "settings" && root.page !== "targetEdit") {
-        // A dirty draft survives navigation until it has actually
-        // saved, even when the user leaves Settings inside the
-        // debounce window.
-        if (!root.draftDirty) root.draftConfig = null
-      } else if (!root.draftDirty && root.draftConfig !== null) {
-        root.draftConfig = root.normalizeConfig(
-          root.clone(root.pathService.config))
-        root.versionAtDraft = root.daemonVersion()
-      }
-    }
-    function onConfigSaveFinished(ok) {
-      if (ok) {
-        root.saveError = false
-        root.saveRetries = 0
-        if (root.draftConfig === root.pendingSaveDraft) {
-          root.draftDirty = false
-          root.pendingSaveDraft = null
-          root.justSaved = true
-          root.savedVersion = root.daemonVersion()
-        } else if (root.draftDirty) {
-          root.commitTimer.restart()
-        }
-      } else {
-        root.saveError = true
-        root.pendingSaveDraft = null
-        if (root.saveRetries < 3) {
-          root.saveRetries++
-          root.commitTimer.restart()
-        }
-      }
-    }
-    function onExportFinished(ok, path) {
-      root.exportNote = ok
-        ? "Incident report saved: " + path
-        : "Export failed — is the daemon running?"
-    }
     function onTargetsChanged() {
       if (root.focusIdx >= 0) Qt.callLater(root.applyFocus)
       // Detail falls back to List when its target disappears.
@@ -820,21 +654,6 @@ Column {
       warn: o && o.warn_ms !== undefined ? o.warn_ms : (g.endpoint_warn_ms || 100),
       crit: o && o.crit_ms !== undefined ? o.crit_ms : (g.endpoint_crit_ms || 250)
     }
-  }
-
-  function validHost(h) {
-    if (!h) return false
-    var v = String(h).trim()
-    if (v === "auto") return true
-    // Never an option-like host: the daemon drops those.
-    return v.length > 0 && v.length <= 253 && v.charAt(0) !== "-"
-      && /^[A-Za-z0-9._:\-]+$/.test(v)
-  }
-
-  function setEditField(key, value) {
-    var e = clone(editTarget || {})
-    e[key] = value
-    editTarget = e
   }
 
   // The history window is 60 cycles of wall time ending at the latest
@@ -1428,28 +1247,78 @@ Column {
     }
 
     Text {
-      visible: root.page === "list" && !root.compact
+      visible: root.monitoringEnabled && root.page === "list" && !root.compact
       textFormat: Text.PlainText
       text: root.summaryText()
       color: root.secondary
       font.family: root.fontFamily
       font.pixelSize: Style.font.caption
     }
+  }
 
-    Text {
-      visible: root.page === "list"
-      textFormat: Text.PlainText
-      text: "⚙ Settings"
-      color: settingsHover.hovered ? root.ink : root.secondary
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.bodySmall
-      HoverHandler { id: settingsHover; cursorShape: Qt.PointingHandCursor }
-      MouseArea {
-        anchors.fill: parent
-        anchors.margins: -4
-        onClicked: root.showSettings()
+  Rectangle {
+    visible: !root.monitoringEnabled
+    width: parent.width
+    radius: Style.cornerRadius
+    color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.05)
+    border.width: 1
+    border.color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.08)
+    implicitHeight: disabledCol.implicitHeight + Style.space(24)
+
+    Column {
+      id: disabledCol
+      anchors.fill: parent
+      anchors.margins: Style.space(12)
+      spacing: Style.space(8)
+
+      Text {
+        textFormat: Text.PlainText
+        width: parent.width
+        wrapMode: Text.WordWrap
+        text: root.tr("network.trOffTitle", "Traceroute monitoring is off")
+        color: root.fg
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.body
+        font.bold: true
       }
-      PwFocus { onActivated: root.showSettings() }
+
+      Text {
+        textFormat: Text.PlainText
+        width: parent.width
+        wrapMode: Text.WordWrap
+        text: root.tr("network.trOffBody", "Enable it in Settings > Traceroute to run the local Traceroute daemon. Monitoring stays off by default.")
+        color: root.secondary
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+      }
+
+      Row {
+        spacing: Style.space(8)
+
+        Button {
+          text: root.tr("network.qualityEnable", "Enable monitoring")
+          bordered: true
+          active: true
+          foreground: root.fg
+          fontFamily: root.fontFamily
+          fontSize: Style.font.caption
+          horizontalPadding: Style.space(10)
+          verticalPadding: Style.space(4)
+          onClicked: root.enableMonitoringRequested()
+        }
+
+        Button {
+          text: root.tr("network.settings", "Settings")
+          iconText: "󰒓"
+          bordered: true
+          foreground: root.fg
+          fontFamily: root.fontFamily
+          fontSize: Style.font.caption
+          horizontalPadding: Style.space(10)
+          verticalPadding: Style.space(4)
+          onClicked: root.openSettingsRequested()
+        }
+      }
     }
   }
 
@@ -1459,8 +1328,9 @@ Column {
   // shrink together, like the rest of the shell.
   Item {
     id: zoomHost
+    visible: root.monitoringEnabled
     width: parent.width
-    implicitHeight: Math.ceil((root.activeColumn.implicitHeight + 6) * zoom.k)
+    implicitHeight: visible ? Math.ceil((root.activeColumn.implicitHeight + 6) * zoom.k) : 0
     height: implicitHeight
 
     Item {
@@ -1619,40 +1489,6 @@ Column {
                 color: root.secondary
                 font.pixelSize: 11
               }
-            }
-          }
-        }
-
-        Rectangle {
-          id: unsavedNotice
-          visible: root.saveError && root.draftDirty && root.saveRetries >= 3
-          width: parent.width
-          height: unsavedRow.implicitHeight + 16
-          radius: 4
-          color: root.stateColorA("crit", 0.10)
-          Row {
-            id: unsavedRow
-            x: 8; y: 8
-            width: parent.width - 16
-            spacing: 8
-            PwStateGlyph {
-              anchors.verticalCenter: parent.verticalCenter
-              status: "crit"
-            }
-            Text {
-              width: parent.width - 26 - retryBtn.width - 8
-              anchors.verticalCenter: parent.verticalCenter
-              wrapMode: Text.WordWrap
-              text: "Your last settings change didn't save."
-              color: root.ink
-              font.pixelSize: 12
-            }
-            PwButton {
-              id: retryBtn
-              anchors.verticalCenter: parent.verticalCenter
-              label: "Retry save"
-              focusKey: "ctl:retrysave-list"
-              onClicked: root.retrySave()
             }
           }
         }
@@ -3797,1100 +3633,6 @@ Column {
             }
           }
         }
-        }
-      }
-
-      // ============================ SETTINGS =============================
-      Column {
-        id: settingsPage
-        visible: root.page === "settings"
-        width: parent.width
-        spacing: 8
-
-        Column {
-          id: settingsHeader
-          width: parent.width
-          spacing: 6
-
-          Item {
-            width: parent.width
-            height: 24
-            Text {
-              id: settingsBack
-              anchors.left: parent.left
-              anchors.verticalCenter: parent.verticalCenter
-              text: "‹ Paths"
-              color: backHover2.hovered ? root.ink : root.secondary
-              font.pixelSize: 12
-              HoverHandler { id: backHover2; cursorShape: Qt.PointingHandCursor }
-              MouseArea {
-                anchors.fill: parent
-                anchors.margins: -5
-                onClicked: root.showList()
-              }
-              PwFocus { onActivated: root.showList() }
-            }
-            Text {
-              anchors.left: settingsBack.right
-              anchors.leftMargin: 12
-              anchors.verticalCenter: parent.verticalCenter
-              text: "Settings"
-              color: root.ink
-              font.pixelSize: 16
-              font.weight: Font.DemiBold
-            }
-            Text {
-              anchors.right: parent.right
-              anchors.verticalCenter: parent.verticalCenter
-              visible: text !== ""
-              text: root.saveStatusText()
-              color: root.saveError ? root.stateText("crit") : root.secondary
-              font.pixelSize: 11
-            }
-          }
-
-          Text {
-            visible: root.saveError
-            text: root.saveRetries >= 3
-              ? "Settings didn't save. Check that config.json is writable; your changes are kept here."
-              : "Settings didn't save \u2014 retrying\u2026"
-            color: root.stateText("crit")
-            font.pixelSize: 11
-            wrapMode: Text.WordWrap
-            width: parent.width
-          }
-          PwButton {
-            visible: root.saveError && root.saveRetries >= 3
-            label: "Retry save"
-            focusKey: "ctl:retrysave"
-            onClicked: root.retrySave()
-          }
-
-          Text {
-            visible: root.draftConfig === null
-            text: pathService && pathService.daemonInfo
-                && pathService.daemonInfo.config_error
-              ? "config.json has an error, so these settings can't be edited here. Fix the file in a text editor; editing unlocks as soon as it's valid."
-              : "Loading configuration\u2026 editing unlocks as soon as it loads. If this persists, the config file could not be read."
-            color: root.secondary
-            font.pixelSize: 11
-            wrapMode: Text.WordWrap
-            width: parent.width
-          }
-          PwButton {
-            visible: root.draftConfig === null && !!pathService
-              && !!pathService.daemonInfo && !!pathService.daemonInfo.config_error
-            label: "Open config.json"
-            focusKey: "ctl:opencfg"
-            onClicked: root.openConfigFile()
-          }
-        }
-
-        PwScroll {
-          id: settingsScroll
-          width: parent.width
-          maxHeight: root.maxBodyH - settingsHeader.height - settingsPage.spacing - 6
-
-          Column {
-            id: settingsCol
-            width: parent.width
-            spacing: 8
-            enabled: root.draftConfig !== null
-            opacity: root.draftConfig !== null ? 1 : 0.45
-
-            Text {
-              text: "PATHS"
-              color: root.tertiary
-              font.pixelSize: 10
-              font.weight: Font.Medium
-              font.letterSpacing: 0.6
-            }
-
-            Repeater {
-              model: root.draftConfig ? (root.draftConfig.targets || []) : []
-              Item {
-                id: cfgRow
-                required property var modelData
-                required property int index
-                property var entry: modelData
-                width: settingsCol.width
-                height: 36
-
-                // Inline remove confirmation.
-                Row {
-                  visible: cfgRow.entry.id !== "" && root.confirmingRemoveId === cfgRow.entry.id
-                    && cfgRow.entry.id !== ""
-                  width: parent.width
-                  spacing: 8
-                  anchors.verticalCenter: parent.verticalCenter
-                  Text {
-                    // The prompt takes what the two buttons leave;
-                    // unconstrained, a long path name pushed Remove
-                    // and Cancel past the panel edge.
-                    width: parent.width - 64 - 56 - 16
-                    elide: Text.ElideRight
-                    text: "Remove \"" + cfgRow.entry.name + "\"?"
-                    color: root.ink
-                    font.pixelSize: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                  }
-                  Rectangle {
-                    width: 64; height: 24; radius: 4
-                    color: "#D55E00"
-                    anchors.verticalCenter: parent.verticalCenter
-                    Text {
-                      anchors.centerIn: parent
-                      text: "Remove"
-                      color: "#ffffff"
-                      font.pixelSize: 11
-                    }
-                    PwFocus {
-                      focusKey: "confirm-remove:" + cfgRow.entry.id
-                      onActivated: removeArea.clicked(null)
-                    }
-                    MouseArea {
-                      id: removeArea
-                      anchors.fill: parent
-                      onClicked: {
-                        var d = root.clone(root.draftConfig)
-                        var kept = []
-                        for (var i = 0; i < d.targets.length; i++)
-                          if (d.targets[i].id !== cfgRow.entry.id)
-                            kept.push(d.targets[i])
-                        d.targets = kept
-                        root.confirmingRemoveId = ""
-                        root.setDraft(d)
-                      }
-                    }
-                  }
-                  Rectangle {
-                    width: 56; height: 24; radius: 4
-                    color: "transparent"
-                    border.width: 1
-                    border.color: root.hairlineStrong
-                    anchors.verticalCenter: parent.verticalCenter
-                    Text {
-                      anchors.centerIn: parent
-                      text: "Cancel"
-                      color: root.ink
-                      font.pixelSize: 11
-                    }
-                    MouseArea {
-                      anchors.fill: parent
-                      onClicked: {
-                        root.confirmingRemoveId = ""
-                        root.focusOn("remove:" + cfgRow.entry.id)
-                      }
-                    }
-                    PwFocus {
-                      focusKey: "cancel-remove:" + cfgRow.entry.id
-                      onActivated: {
-                        root.confirmingRemoveId = ""
-                        root.focusOn("remove:" + cfgRow.entry.id)
-                      }
-                    }
-                  }
-                }
-
-                Row {
-                  visible: !(cfgRow.entry.id !== "" && root.confirmingRemoveId === cfgRow.entry.id)
-                  width: parent.width
-                  spacing: 8
-                  anchors.verticalCenter: parent.verticalCenter
-
-                  // Enable mini-toggle — same 30 x 18 geometry as
-                  // PwToggle so every switch in the panel
-                  // reads as the same control.
-                  Rectangle {
-                    width: 30
-                    height: 18
-                    radius: 9
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: cfgRow.entry.enabled !== false
-                      ? "#009E73"
-                      : Qt.rgba(root.muted.r, root.muted.g, root.muted.b, 0.45)
-                    Rectangle {
-                      width: 12; height: 12; radius: 6
-                      y: 3
-                      x: cfgRow.entry.enabled !== false ? 15 : 3
-                      color: "#ffffff"
-                    }
-                    MouseArea {
-                      id: enableArea
-                      anchors.fill: parent
-                      cursorShape: Qt.PointingHandCursor
-                      onClicked: {
-                        var d = root.clone(root.draftConfig)
-                        d.targets[cfgRow.index].enabled
-                          = !(d.targets[cfgRow.index].enabled !== false)
-                        root.setDraft(d)
-                      }
-                    }
-                    PwFocus {
-                      focusKey: "enable:" + cfgRow.entry.id
-                      onActivated: enableArea.clicked(null)
-                      onAdjusted: function(delta) {
-                        if ((delta > 0) !== (cfgRow.entry.enabled !== false))
-                          enableArea.clicked(null)
-                      }
-                    }
-                  }
-
-                  // Name + host is the Edit target; the switch and the
-                  // remove button keep their own hit areas.
-                  Rectangle {
-                    width: parent.width - 30 - 28 - 16
-                    height: 30
-                    radius: 4
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: editHover.hovered
-                      ? Qt.rgba(root.ink.r, root.ink.g, root.ink.b, 0.05)
-                      : "transparent"
-                    HoverHandler { id: editHover; cursorShape: Qt.PointingHandCursor }
-                    MouseArea {
-                      anchors.fill: parent
-                      onClicked: root.openTargetEdit(cfgRow.entry.id)
-                    }
-                    PwFocus {
-                      inset: 0
-                      focusKey: "edit:" + cfgRow.entry.id
-                      onActivated: root.openTargetEdit(cfgRow.entry.id)
-                    }
-                    Row {
-                      anchors.fill: parent
-                      anchors.leftMargin: 6
-                      anchors.rightMargin: 22
-                      spacing: 8
-                      Text {
-                        id: cfgName
-                        width: Math.min(implicitWidth, parent.width * 0.6)
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: cfgRow.entry.name
-                        color: root.ink
-                        opacity: cfgRow.entry.enabled !== false ? 1 : 0.55
-                        font.pixelSize: 12
-                        font.weight: Font.Medium
-                        elide: Text.ElideRight
-                      }
-                      Text {
-                        width: Math.max(0, parent.width - cfgName.width - 8)
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: cfgRow.entry.host
-                          + (cfgRow.entry.protocol === "tcp"
-                             ? " · tcp/" + (cfgRow.entry.port || 443) : "")
-                        color: root.secondary
-                        opacity: cfgRow.entry.enabled !== false ? 1 : 0.55
-                        font.pixelSize: 12
-                        elide: Text.ElideRight
-                      }
-                    }
-                    Text {
-                      anchors.right: parent.right
-                      anchors.rightMargin: 6
-                      anchors.verticalCenter: parent.verticalCenter
-                      text: "›"
-                      color: editHover.hovered ? root.ink : root.tertiary
-                      font.pixelSize: 14
-                    }
-                  }
-                  Rectangle {
-                    width: 28
-                    height: 28
-                    radius: 4
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: rmHover.hovered
-                      ? root.stateColorA("crit", 0.12) : "transparent"
-                    Text {
-                      anchors.centerIn: parent
-                      text: "×"
-                      color: rmHover.hovered ? root.stateText("crit") : root.secondary
-                      font.pixelSize: 15
-                    }
-                    HoverHandler { id: rmHover; cursorShape: Qt.PointingHandCursor }
-                    MouseArea {
-                      anchors.fill: parent
-                      onClicked: {
-                        root.confirmingRemoveId = cfgRow.entry.id
-                        root.focusOn("cancel-remove:" + cfgRow.entry.id)
-                      }
-                    }
-                    PwFocus {
-                      inset: 0
-                      focusKey: "remove:" + cfgRow.entry.id
-                      onActivated: {
-                        // Keyboard lands on Cancel: the safe default.
-                        root.confirmingRemoveId = cfgRow.entry.id
-                        root.focusOn("cancel-remove:" + cfgRow.entry.id)
-                      }
-                    }
-                  }
-                }
-              }
-            }
-
-            Rectangle {
-              width: parent.width
-              height: 32
-              radius: 4
-              color: Qt.rgba(root.ink.r, root.ink.g, root.ink.b, 0.04)
-              border.width: 1
-              border.color: root.hairlineStrong
-              opacity: root.draftConfig
-                && (root.draftConfig.targets || []).length >= 10 ? 0.35 : 1
-              Text {
-                anchors.centerIn: parent
-                text: "+ Add path"
-                color: root.ink
-                font.pixelSize: 12
-              }
-              MouseArea {
-                anchors.fill: parent
-                enabled: root.draftConfig
-                  && (root.draftConfig.targets || []).length < 10
-                cursorShape: Qt.PointingHandCursor
-                onClicked: root.openTargetEdit("")
-              }
-              PwFocus {
-                inset: 0
-                focusKey: "ctl:addpath"
-                onActivated: if (root.draftConfig
-                  && (root.draftConfig.targets || []).length < 10)
-                  root.openTargetEdit("")
-              }
-            }
-            Text {
-              visible: root.draftConfig
-                && (root.draftConfig.targets || []).length >= 10
-              text: "10 of 10 paths — remove one to add another"
-              color: root.tertiary
-              font.pixelSize: 10
-            }
-
-            Rectangle {
-              width: parent.width
-              height: 1
-              color: root.hairline
-            }
-            Text {
-              text: "PROBING"
-              color: root.tertiary
-              font.pixelSize: 10
-              font.weight: Font.Medium
-              font.letterSpacing: 0.6
-              topPadding: 2
-            }
-            PwStepper {
-              onEditActive: function(on) {
-                root.inputActive = on
-                if (on) root.focusField("ctl:" + label)
-              }
-              onReleased: function(direction) { root.releaseInput(direction) }
-              width: parent.width
-              label: "Cycle"
-              value: root.draftConfig ? root.draftConfig.cycle_seconds : 60
-              min: 15; max: 600; step: 5; suffix: "s"
-              onChanged: function(v) {
-                var d = root.clone(root.draftConfig)
-                d.cycle_seconds = v
-                root.setDraft(d)
-              }
-            }
-            PwStepper {
-              onEditActive: function(on) {
-                root.inputActive = on
-                if (on) root.focusField("ctl:" + label)
-              }
-              onReleased: function(direction) { root.releaseInput(direction) }
-              width: parent.width
-              label: "Pings per cycle"
-              // The consequence, not the formula.
-              hint: "Each cycle's ping loss changes in "
-                + Math.round(100 / Math.max(1, value)) + "% steps"
-              value: root.draftConfig ? root.draftConfig.ping_count : 10
-              min: 1; max: 20; step: 1
-              onChanged: function(v) {
-                var d = root.clone(root.draftConfig)
-                d.ping_count = v
-                root.setDraft(d)
-              }
-            }
-            PwStepper {
-              onEditActive: function(on) {
-                root.inputActive = on
-                if (on) root.focusField("ctl:" + label)
-              }
-              onReleased: function(direction) { root.releaseInput(direction) }
-              width: parent.width
-              label: "History kept"
-              hint: {
-                var cyc = root.draftConfig ? root.draftConfig.cycle_seconds || 60 : 60
-                var min = Math.round(value * cyc / 60)
-                return "Cycles \u2014 about " + (min >= 120
-                  ? Math.round(min / 60) + " hours" : min + " minutes")
-                  + " at the current interval"
-              }
-              value: root.draftConfig ? root.draftConfig.history_cycles : 120
-              min: 10; max: 500; step: 10; suffix: "cy"
-              onChanged: function(v) {
-                var d = root.clone(root.draftConfig)
-                d.history_cycles = v
-                root.setDraft(d)
-              }
-            }
-
-            Rectangle {
-              width: parent.width
-              height: 1
-              color: root.hairline
-            }
-            Text {
-              text: "THRESHOLDS"
-              color: root.tertiary
-              font.pixelSize: 10
-              font.weight: Font.Medium
-              font.letterSpacing: 0.6
-              topPadding: 2
-            }
-            Text {
-              text: "Defaults: 25/100 ms per segment, 5/10% confirmed loss."
-              color: root.secondary
-              font.pixelSize: 11
-              wrapMode: Text.WordWrap
-              width: parent.width
-            }
-            PwStepper {
-              onEditActive: function(on) {
-                root.inputActive = on
-                if (on) root.focusField("ctl:" + label)
-              }
-              onReleased: function(direction) { root.releaseInput(direction) }
-              width: parent.width
-              label: "Segment warning"
-              value: root.draftConfig ? root.draftConfig.thresholds.segment_warn_ms : 25
-              min: 1; max: 1000; step: 5; suffix: "ms"
-              onChanged: function(v) {
-                var d = root.clone(root.draftConfig)
-                d.thresholds.segment_warn_ms = v
-                if (d.thresholds.segment_crit_ms < v + 5)
-                  d.thresholds.segment_crit_ms = v + 5
-                root.setDraft(d)
-              }
-            }
-            PwStepper {
-              onEditActive: function(on) {
-                root.inputActive = on
-                if (on) root.focusField("ctl:" + label)
-              }
-              onReleased: function(direction) { root.releaseInput(direction) }
-              width: parent.width
-              label: "Segment critical"
-              value: root.draftConfig ? root.draftConfig.thresholds.segment_crit_ms : 100
-              min: root.draftConfig
-                ? root.draftConfig.thresholds.segment_warn_ms + 5 : 30
-              max: 5000; step: 5; suffix: "ms"
-              onChanged: function(v) {
-                var d = root.clone(root.draftConfig)
-                d.thresholds.segment_crit_ms = v
-                root.setDraft(d)
-              }
-            }
-            PwStepper {
-              onEditActive: function(on) {
-                root.inputActive = on
-                if (on) root.focusField("ctl:" + label)
-              }
-              onReleased: function(direction) { root.releaseInput(direction) }
-              width: parent.width
-              label: "Loss warning"
-              value: root.draftConfig ? root.draftConfig.thresholds.loss_warn_pct : 5
-              min: 1; max: 99; step: 1; suffix: "%"
-              onChanged: function(v) {
-                var d = root.clone(root.draftConfig)
-                d.thresholds.loss_warn_pct = v
-                if (d.thresholds.loss_crit_pct < v + 1)
-                  d.thresholds.loss_crit_pct = v + 1
-                root.setDraft(d)
-              }
-            }
-            PwStepper {
-              onEditActive: function(on) {
-                root.inputActive = on
-                if (on) root.focusField("ctl:" + label)
-              }
-              onReleased: function(direction) { root.releaseInput(direction) }
-              width: parent.width
-              label: "Loss critical"
-              value: root.draftConfig ? root.draftConfig.thresholds.loss_crit_pct : 10
-              min: root.draftConfig
-                ? root.draftConfig.thresholds.loss_warn_pct + 1 : 6
-              max: 100; step: 1; suffix: "%"
-              onChanged: function(v) {
-                var d = root.clone(root.draftConfig)
-                d.thresholds.loss_crit_pct = v
-                root.setDraft(d)
-              }
-            }
-            PwStepper {
-              onEditActive: function(on) {
-                root.inputActive = on
-                if (on) root.focusField("ctl:" + label)
-              }
-              onReleased: function(direction) { root.releaseInput(direction) }
-              width: parent.width
-              label: "Endpoint warning"
-              value: root.draftConfig ? root.draftConfig.thresholds.endpoint_warn_ms : 100
-              min: 10; max: 5000; step: 10; suffix: "ms"
-              onChanged: function(v) {
-                var d = root.clone(root.draftConfig)
-                d.thresholds.endpoint_warn_ms = v
-                if (d.thresholds.endpoint_crit_ms < v + 5)
-                  d.thresholds.endpoint_crit_ms = v + 5
-                root.setDraft(d)
-              }
-            }
-            PwStepper {
-              onEditActive: function(on) {
-                root.inputActive = on
-                if (on) root.focusField("ctl:" + label)
-              }
-              onReleased: function(direction) { root.releaseInput(direction) }
-              width: parent.width
-              label: "Endpoint critical"
-              value: root.draftConfig ? root.draftConfig.thresholds.endpoint_crit_ms : 250
-              min: root.draftConfig
-                ? root.draftConfig.thresholds.endpoint_warn_ms + 5 : 105
-              max: 10000; step: 10; suffix: "ms"
-              onChanged: function(v) {
-                var d = root.clone(root.draftConfig)
-                d.thresholds.endpoint_crit_ms = v
-                root.setDraft(d)
-              }
-            }
-
-            Rectangle {
-              width: parent.width
-              height: 1
-              color: root.hairline
-            }
-            Text {
-              text: "LIST DISPLAY"
-              color: root.tertiary
-              font.pixelSize: 10
-              font.weight: Font.Medium
-              font.letterSpacing: 0.6
-              topPadding: 2
-            }
-            PwToggle {
-              width: parent.width
-              label: "Endpoint latency"
-              checked: root.draftConfig && root.draftConfig.listMetrics
-                ? root.draftConfig.listMetrics.endpointMs !== false : true
-              onToggled: function(v) {
-                var d = root.clone(root.draftConfig)
-                if (!d.listMetrics) d.listMetrics = {}
-                d.listMetrics.endpointMs = v
-                root.setDraft(d)
-              }
-            }
-            PwToggle {
-              width: parent.width
-              label: "Endpoint loss / failed connections"
-              checked: root.draftConfig && root.draftConfig.listMetrics
-                ? root.draftConfig.listMetrics.endpointLoss !== false : true
-              onToggled: function(v) {
-                var d = root.clone(root.draftConfig)
-                if (!d.listMetrics) d.listMetrics = {}
-                d.listMetrics.endpointLoss = v
-                root.setDraft(d)
-              }
-            }
-            PwToggle {
-              width: parent.width
-              label: "Diagnosis under each path"
-              checked: root.draftConfig && root.draftConfig.listMetrics
-                ? root.draftConfig.listMetrics.worstHop !== false : true
-              onToggled: function(v) {
-                var d = root.clone(root.draftConfig)
-                if (!d.listMetrics) d.listMetrics = {}
-                d.listMetrics.worstHop = v
-                root.setDraft(d)
-              }
-            }
-            PwToggle {
-              width: parent.width
-              label: "Incident duration"
-              checked: root.draftConfig && root.draftConfig.listMetrics
-                ? root.draftConfig.listMetrics.since === true : false
-              onToggled: function(v) {
-                var d = root.clone(root.draftConfig)
-                if (!d.listMetrics) d.listMetrics = {}
-                d.listMetrics.since = v
-                root.setDraft(d)
-              }
-            }
-            PwToggle {
-              width: parent.width
-              label: "Worst endpoint latency in bar tooltip"
-              checked: root.draftConfig && root.draftConfig.bar
-                ? root.draftConfig.bar.showWorstMs === true : false
-              onToggled: function(v) {
-                var d = root.clone(root.draftConfig)
-                if (!d.bar) d.bar = {}
-                d.bar.showWorstMs = v
-                root.setDraft(d)
-              }
-            }
-
-            Rectangle {
-              width: parent.width
-              height: 1
-              color: root.hairline
-            }
-            Text {
-              text: "INCIDENT EXPORT"
-              color: root.tertiary
-              font.pixelSize: 10
-              font.weight: Font.Medium
-              font.letterSpacing: 0.6
-              topPadding: 2
-            }
-            Text {
-              text: "Save a JSON report with measurements, configuration and recent history \u2014 ready to send to your ISP."
-              color: root.secondary
-              font.pixelSize: 11
-              wrapMode: Text.WordWrap
-              width: parent.width
-            }
-            // A button, not a link-styled label: outlined
-            // secondary action with progress and an explicit result.
-            PwButton {
-              busy: !!pathService && !!pathService.exporting
-              label: busy ? "Exporting\u2026" : "\u2913  Export incident"
-              focusKey: "ctl:export"
-              onClicked: {
-                root.exportNote = ""
-                if (pathService) pathService.exportIncident()
-              }
-            }
-            Text {
-              visible: root.exportNote !== ""
-              text: root.exportNote
-              color: root.exportNote.indexOf("failed") >= 0
-                ? root.stateText("crit") : root.secondary
-              font.pixelSize: 11
-              wrapMode: Text.WrapAnywhere
-              width: parent.width
-            }
-
-            Column {
-              width: parent.width
-              spacing: 2
-              topPadding: 8
-              Text {
-                id: advToggle
-                property bool open: false
-                text: (open ? "\u25be" : "\u25b8") + "  Advanced"
-                color: advHover.hovered ? root.ink : root.secondary
-                font.pixelSize: 11
-                HoverHandler { id: advHover; cursorShape: Qt.PointingHandCursor }
-                MouseArea {
-                  anchors.fill: parent
-                  anchors.margins: -4
-                  onClicked: advToggle.open = !advToggle.open
-                }
-                PwFocus {
-                  focusKey: "ctl:advanced"
-                  onActivated: advToggle.open = !advToggle.open
-                }
-              }
-              Text {
-                visible: advToggle.open
-                width: parent.width
-                text: "Configuration file\n" + (pathService ? pathService.configPath : "")
-                color: root.secondary
-                font.pixelSize: 11
-                wrapMode: Text.WrapAnywhere
-                lineHeight: 1.2
-              }
-              Text {
-                visible: pathService && pathService.daemonInfo
-                  && !!pathService.daemonInfo.config_error
-                text: pathService ? (pathService.daemonInfo.config_error || "") : ""
-                color: "#D55E00"
-                font.pixelSize: 10
-                wrapMode: Text.WordWrap
-                width: parent.width
-              }
-            }
-          }
-        }
-      }
-
-      // ========================== TARGET EDIT ============================
-      Column {
-        id: targetEditPage
-        visible: root.page === "targetEdit"
-        width: parent.width
-        spacing: 10
-
-        Row {
-          width: parent.width
-          spacing: 10
-          Text {
-            text: root.editReturnPage === "list" ? "\u2039 Paths" : "\u2039 Settings"
-            color: backHover3.hovered ? root.ink : root.secondary
-            font.pixelSize: 12
-            HoverHandler { id: backHover3; cursorShape: Qt.PointingHandCursor }
-            MouseArea {
-              anchors.fill: parent
-              anchors.margins: -5
-              onClicked: root.page = root.editReturnPage
-            }
-            PwFocus { onActivated: root.page = root.editReturnPage }
-          }
-          Text {
-            text: root.editingNew ? "Add path" : "Edit path"
-            color: root.ink
-            font.pixelSize: 16
-            font.weight: Font.DemiBold
-          }
-        }
-
-        PwScroll {
-          id: editScroll
-          width: parent.width
-          maxHeight: Math.max(160, root.maxBodyH - y - 6)
-          spacing: 10
-
-          PwTextField {
-            id: hostField
-            width: parent.width
-            label: "Destination"
-            placeholder: "Hostname or IP, e.g. example.com"
-            maxLength: 253
-            error: root.hostError
-            text: root.editTarget ? (root.editTarget.host || "") : ""
-            onInputActiveFocusChanged: {
-              root.inputActive = inputActiveFocus
-              if (inputActiveFocus) root.focusField("field:" + label)
-            }
-            onReleased: function(direction) { root.releaseInput(direction) }
-            // An error clears as soon as the input becomes valid, so it
-            // never blocks the commit that fixes it.
-            onInputTextChanged: if (root.hostError !== ""
-                && root.validHost(inputText.trim())) root.hostError = ""
-            onCommitted: function(v) {
-              root.setEditField("host", v)
-              root.hostError = root.validHost(v)
-                ? "" : "Enter a hostname or IP address, or use the gateway."
-            }
-          }
-
-          Rectangle {
-            visible: root.editingNew
-            width: 160
-            height: 28
-            radius: 4
-            color: Qt.rgba(root.ink.r, root.ink.g, root.ink.b, 0.04)
-            border.width: 1
-            border.color: root.hairlineStrong
-            Text {
-              anchors.centerIn: parent
-              text: "Use gateway (auto)"
-              color: root.ink
-              font.pixelSize: 11
-            }
-            MouseArea {
-              anchors.fill: parent
-              cursorShape: Qt.PointingHandCursor
-              onClicked: {
-                root.setEditField("host", "auto")
-                root.hostError = ""
-              }
-            }
-            PwFocus {
-              inset: 0
-              onActivated: {
-                root.setEditField("host", "auto")
-                root.hostError = ""
-              }
-            }
-          }
-
-          PwTextField {
-            id: nameField
-            width: parent.width
-            label: "Name (optional)"
-            placeholder: "Defaults to the destination"
-            maxLength: 40
-            text: root.editTarget ? (root.editTarget.name || "") : ""
-            onInputActiveFocusChanged: {
-              root.inputActive = inputActiveFocus
-              if (inputActiveFocus) root.focusField("field:" + label)
-            }
-            onReleased: function(direction) { root.releaseInput(direction) }
-            onCommitted: function(v) { root.setEditField("name", v) }
-          }
-
-          PwToggle {
-            width: parent.width
-            label: "Enabled"
-            checked: root.editTarget ? root.editTarget.enabled !== false : true
-            onToggled: function(v) { root.setEditField("enabled", v) }
-          }
-
-          Column {
-            width: parent.width
-            spacing: 4
-            Text {
-              text: "Protocol"
-              color: root.tertiary
-              font.pixelSize: 10
-              font.weight: Font.Medium
-              font.letterSpacing: 0.6
-            }
-            // One segmented control. The chosen segment is an
-            // inset plate with its own border; neutral, so a
-            // protocol choice never borrows a health color.
-            Rectangle {
-              width: 168; height: 32; radius: 5
-              color: Qt.rgba(root.ink.r, root.ink.g, root.ink.b, 0.03)
-              border.width: 1
-              border.color: root.hairlineStrong
-              Row {
-                anchors.fill: parent
-                anchors.margins: 2
-                spacing: 2
-                Repeater {
-                  model: [{ p: "icmp", w: "ICMP" }, { p: "tcp", w: "TCP" }]
-                  Rectangle {
-                    id: protoSeg
-                    required property var modelData
-                    property bool chosen: (modelData.p === "tcp")
-                      === !!(root.editTarget && root.editTarget.protocol === "tcp")
-                    width: 81; height: 28; radius: 4
-                    Accessible.role: Accessible.RadioButton
-                    Accessible.name: modelData.w
-                    Accessible.checkable: true
-                    Accessible.checked: chosen
-                    Accessible.onPressAction: choose()
-                    color: chosen
-                      ? Qt.rgba(root.ink.r, root.ink.g, root.ink.b,
-                                protoArea.pressed ? 0.20 : 0.16)
-                      : Qt.rgba(root.ink.r, root.ink.g, root.ink.b,
-                                protoArea.pressed ? 0.10
-                                : protoHover.hovered ? 0.06 : 0)
-                    border.width: chosen ? 1 : 0
-                    border.color: Qt.rgba(root.ink.r, root.ink.g, root.ink.b, 0.35)
-                    Behavior on color { ColorAnimation { duration: 100 } }
-                    Text {
-                      anchors.centerIn: parent
-                      text: (protoSeg.chosen ? "\u2713 " : "") + protoSeg.modelData.w
-                      color: protoSeg.chosen ? root.ink : root.secondary
-                      font.pixelSize: 13
-                      font.weight: protoSeg.chosen ? Font.DemiBold : Font.Normal
-                    }
-                    HoverHandler { id: protoHover; cursorShape: Qt.PointingHandCursor }
-                    MouseArea {
-                      id: protoArea
-                      anchors.fill: parent
-                      onClicked: protoSeg.choose()
-                    }
-                    function choose() {
-                      var e = root.clone(root.editTarget || {})
-                      if (modelData.p === "tcp") {
-                        e.protocol = "tcp"
-                        if (!e.port) e.port = 443
-                      } else {
-                        delete e.protocol
-                        delete e.port
-                      }
-                      root.editTarget = e
-                    }
-                    PwFocus {
-                      inset: 0
-                      focusKey: "proto:" + protoSeg.modelData.p
-                      onActivated: protoSeg.choose()
-                    }
-                  }
-                }
-              }
-            }
-            Text {
-              // What the choice does, in plain words.
-              text: root.editTarget && root.editTarget.protocol === "tcp"
-                ? "Checks whether the destination port accepts connections each cycle. Per-hop TCP tracing needs Trippy."
-                : "Pings the destination each cycle and traces the route hop by hop."
-              color: root.secondary
-              font.pixelSize: 11
-              wrapMode: Text.WordWrap
-              width: parent.width
-            }
-          }
-
-          PwStepper {
-            onEditActive: function(on) {
-              root.inputActive = on
-              if (on) root.focusField("ctl:" + label)
-            }
-            onReleased: function(direction) { root.releaseInput(direction) }
-            visible: root.editTarget && root.editTarget.protocol === "tcp"
-            width: parent.width
-            label: "Port"
-            value: root.editTarget && root.editTarget.port
-              ? root.editTarget.port : 443
-            min: 1; max: 65535; step: 1
-            onChanged: function(v) { root.setEditField("port", v) }
-          }
-
-          Text {
-            id: editAdvToggle
-            property bool open: root.editAdvanced
-            text: (open ? "\u25be" : "\u25b8") + "  Advanced \u00b7 endpoint thresholds"
-            color: editAdvHover.hovered ? root.ink : root.secondary
-            font.pixelSize: 12
-            topPadding: 4
-            HoverHandler { id: editAdvHover; cursorShape: Qt.PointingHandCursor }
-            MouseArea {
-              anchors.fill: parent
-              anchors.margins: -4
-              onClicked: root.editAdvanced = !editAdvToggle.open
-            }
-            PwFocus {
-              focusKey: "ctl:editadvanced"
-              onActivated: root.editAdvanced = !editAdvToggle.open
-            }
-          }
-          PwToggle {
-            visible: editAdvToggle.open
-            width: parent.width
-            label: "Use global endpoint thresholds"
-            checked: !(root.editTarget && root.editTarget.thresholds)
-            onToggled: function(v) {
-              var e = root.clone(root.editTarget || {})
-              if (v) {
-                delete e.thresholds
-              } else {
-                var g = root.draftConfig ? root.draftConfig.thresholds : null
-                e.thresholds = {
-                  "warn_ms": g ? g.endpoint_warn_ms : 100,
-                  "crit_ms": g ? g.endpoint_crit_ms : 250
-                }
-              }
-              root.editTarget = e
-            }
-          }
-          PwStepper {
-            onEditActive: function(on) {
-              root.inputActive = on
-              if (on) root.focusField("ctl:" + label)
-            }
-            onReleased: function(direction) { root.releaseInput(direction) }
-            visible: root.editTarget && !!root.editTarget.thresholds
-            width: parent.width
-            label: "Endpoint warning"
-            value: root.editTarget && root.editTarget.thresholds
-              ? root.editTarget.thresholds.warn_ms : 100
-            min: 10; max: 5000; step: 10; suffix: "ms"
-            onChanged: function(v) {
-              var e = root.clone(root.editTarget || {})
-              if (!e.thresholds) e.thresholds = { "warn_ms": 100, "crit_ms": 250 }
-              e.thresholds.warn_ms = v
-              if (e.thresholds.crit_ms < v + 5) e.thresholds.crit_ms = v + 5
-              root.editTarget = e
-            }
-          }
-          PwStepper {
-            onEditActive: function(on) {
-              root.inputActive = on
-              if (on) root.focusField("ctl:" + label)
-            }
-            onReleased: function(direction) { root.releaseInput(direction) }
-            visible: root.editTarget && !!root.editTarget.thresholds
-            width: parent.width
-            label: "Endpoint critical"
-            value: root.editTarget && root.editTarget.thresholds
-              ? root.editTarget.thresholds.crit_ms : 250
-            min: root.editTarget && root.editTarget.thresholds
-              ? root.editTarget.thresholds.warn_ms + 5 : 105
-            max: 10000; step: 10; suffix: "ms"
-            onChanged: function(v) {
-              var e = root.clone(root.editTarget || {})
-              if (!e.thresholds) e.thresholds = { "warn_ms": 100, "crit_ms": 250 }
-              e.thresholds.crit_ms = v
-              root.editTarget = e
-            }
-          }
-
-          Rectangle {
-            width: parent.width
-            height: 34
-            radius: 4
-            color: "#009E73"
-            Text {
-              anchors.centerIn: parent
-              text: "Save path"
-              color: "#ffffff"
-              font.pixelSize: 13
-              font.bold: true
-            }
-            PwFocus { inset: 0; onActivated: saveArea.clicked(null) }
-            MouseArea {
-              id: saveArea
-              anchors.fill: parent
-              onClicked: {
-                var hostVal = hostField.inputText.trim()
-                if (!root.validHost(hostVal)) {
-                  root.hostError = "Enter a hostname or IP address, or use the gateway."
-                  return
-                }
-                root.hostError = ""
-                var entry = root.clone(root.editTarget || {})
-                entry.name = nameField.inputText.trim() || hostVal
-                entry.host = hostVal
-                entry.enabled = entry.enabled !== false
-                var d = root.clone(root.draftConfig)
-                if (!d.targets) d.targets = []
-                if (root.editingNew) {
-                  if (d.targets.length >= 10) return
-                  // Stamp the daemon-compatible id NOW: the
-                  // new row needs its real identity in the draft
-                  // itself: a blank id would collide with the remove
-                  // confirmation's default state and with every other
-                  // unsaved row. The ids are computed over the whole
-                  // list and assigned back, the same pattern
-                  // normalizeConfig uses.
-                  d.targets.push(entry)
-                  var newIds = root.daemonTargetIds(d.targets)
-                  for (var ni = 0; ni < d.targets.length; ni++) {
-                    var nrow = d.targets[ni]
-                    if (nrow && typeof nrow === "object" && newIds[ni])
-                      nrow.id = newIds[ni]
-                  }
-                } else {
-                  var replaced = false
-                  for (var i = 0; i < d.targets.length; i++) {
-                    if (d.targets[i].id === root.selectedTargetId) {
-                      entry.id = root.selectedTargetId
-                      d.targets[i] = entry
-                      replaced = true
-                      break
-                    }
-                  }
-                  if (!replaced) d.targets.push(entry)
-                }
-                root.setDraft(d)
-                root.page = root.editReturnPage
-              }
-            }
-          }
-          Text {
-            text: "Save path saves this path. General settings save automatically. Monitoring applies changes on the next cycle."
-            color: root.secondary
-            font.pixelSize: 11
-            wrapMode: Text.WordWrap
-            width: parent.width
-          }
         }
       }
     }

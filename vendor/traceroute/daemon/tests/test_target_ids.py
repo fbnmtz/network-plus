@@ -234,28 +234,33 @@ console.log(JSON.stringify(out));
             self.assertEqual(panel[name], daemon_ids, name)
 
     def test_edit_opens_the_clicked_target(self):
-        with open(PANEL_QML) as fh:
-            src = fh.read()
-        chunks = [_extract(src, n) for n in (
-            "defaultConfig", "defaultTargets", "slugifyId",
-            "daemonTargetIds", "normalizeConfig", "openTargetEdit")]
+        repo_root = os.path.abspath(os.path.join(
+            os.path.dirname(__file__), "..", "..", "..", ".."))
+        cfg_js = os.path.join(repo_root, "model", "TracerouteConfig.js")
+        tab_qml = os.path.join(repo_root, "qml", "TracerouteSettingsTab.qml")
+        with open(cfg_js) as fh:
+            cfg_src = fh.read().replace(".pragma library", "")
+        with open(tab_qml) as fh:
+            tab_src = fh.read()
+        chunks = [cfg_src, _extract(tab_src, "openTargetEdit")]
         script = """
+var TrCfg = {};
 var root = {
-  draftConfig: null,
+  draftConfig: null, confirmingRemoveId: "",
   selectedTargetId: "", editingNew: null, editTarget: null,
-  hostError: "", page: "settings",
-  ensureDraft: function() {}
+  editAdvanced: false, editingPath: false, hostError: "",
+  ensureDraft: function() {}, scrollToTopRequested: function() {}
 };
 with (root) {
   eval(%s);
-  function clone(o) { return o ? JSON.parse(JSON.stringify(o)) : {} }
-  root.cloneFn = clone;
+  TrCfg.clone = clone;
   draftConfig = normalizeConfig({targets: [
     {name: "First", host: "one.test", enabled: true},
     {name: "Second", host: "two.test", enabled: true}]});
   openTargetEdit(draftConfig.targets[0].id);
   console.log(JSON.stringify({
-    name: root.editTarget.name, editingNew: root.editingNew}));
+    name: root.editTarget.name, editingNew: root.editingNew,
+    editingPath: root.editingPath}));
 }
 """ % json.dumps("\n".join(chunks))
         proc = subprocess.run(
@@ -265,6 +270,7 @@ with (root) {
         out = json.loads(proc.stdout)
         self.assertEqual(out["name"], "First")
         self.assertFalse(out["editingNew"])
+        self.assertTrue(out["editingPath"])
 
 
 @unittest.skipUnless(shutil.which("node"),

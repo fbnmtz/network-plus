@@ -11,6 +11,8 @@ Item {
 
   property var shell: null
   property var manifest: null
+  // Privacy-first: monitoring stays OFF by default until explicitly enabled.
+  property bool monitoringEnabled: false
 
   // Dev-only: force the panel card width to review compact layouts.
   //   omarchy-shell fbnmtz.network-plus.traceroute.dev width 380
@@ -233,29 +235,65 @@ Item {
     return true
   }
 
+  onMonitoringEnabledChanged: {
+    if (monitoringEnabled) {
+      if (!daemonProc.running) daemonProc.running = true
+      if (!pollProc.running) pollProc.running = true
+      if (!configProc.running) configProc.running = true
+    } else {
+      restartTimer.stop()
+      daemonProc.running = false
+      pollProc.running = false
+      initialized = false
+      snapshot = ({})
+      barState = "unknown"
+      sourceTag = ""
+      updatedAt = ""
+      targets = []
+      worstText = "monitoring off"
+      daemonInfo = ({})
+      stale = false
+      stateAgeSec = -1
+      snapshotBarState = "unknown"
+      snapshotWorstText = "monitoring off"
+      snapshotWorstMs = -1
+      lastStateText = ""
+    }
+  }
+
+  Component.onCompleted: {
+    if (!configProc.running) configProc.running = true
+  }
+
+  Component.onDestruction: {
+    restartTimer.stop()
+    daemonProc.running = false
+  }
+
   // The daemon itself. It single-instances via a lockfile, so if this exits
   // instantly another daemon (e.g. an orphan from a shell restart) is already
   // writing state; the slow restart below is a harmless retry, not a spin.
   Process {
     id: daemonProc
     command: ["env", "PATHWATCH_STATE_DIR=" + root.stateDir, "PATHWATCH_CONFIG_DIR=" + root.configDir, "python3", root.daemonPath]
-    running: true
-    onExited: function(exitCode) { restartTimer.restart() }
+    running: false
+    onExited: function(exitCode) {
+      if (root.monitoringEnabled) restartTimer.restart()
+    }
   }
 
   Timer {
     id: restartTimer
     interval: 10000
-    onTriggered: daemonProc.running = true
+    onTriggered: if (root.monitoringEnabled) daemonProc.running = true
   }
 
-  // Snapshot + config polling, the same head-and-parse pattern the
-  // other plugins use. Unchanged content is not re-parsed or
-  // re-published, which would invalidate every binding in the panel
-  // twice a second.
+  // Snapshot + config polling, active only while monitoring is enabled.
+  // Unchanged content is not re-parsed or re-published, which would
+  // invalidate every binding in the panel twice a second.
   Timer {
     interval: 2000
-    running: true
+    running: root.monitoringEnabled
     repeat: true
     triggeredOnStart: true
     onTriggered: {

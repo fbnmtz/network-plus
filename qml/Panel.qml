@@ -7,7 +7,8 @@ import Quickshell.Networking
 import qs.Ui
 import qs.Commons
 import qs.Commons as Commons
-import "Model.js" as Model
+import "../model/Model.js" as Model
+import "../vendor/speedtest"
 
 Panel {
   id: root
@@ -17,7 +18,7 @@ Panel {
   // permits — needed for the toggleNetwork method below.
   manageIpc: false
 
-  Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+  Commons.Translations { id: strings; directory: Qt.resolvedUrl("../i18n") }
 
   // Centralized close so callers can't forget to drop the passphrase prompt.
   function close() {
@@ -113,7 +114,7 @@ Panel {
 
   readonly property bool networkManagerAvailable: Networking.backend === NetworkBackendType.NetworkManager
   readonly property var networkDevices: Networking.devices ? Networking.devices.values : []
-  readonly property string pluginDir: String(Qt.resolvedUrl(".")).replace(/^file:\/\//, "")
+  readonly property string pluginDir: decodeURIComponent(Qt.resolvedUrl("..").toString()).replace(/^file:\/\//, "").replace(/\/$/, "")
   function scriptPath(name) { return pluginDir + "/scripts/" + name }
   property var extraInterfaces: []
   readonly property var availableInterfaces: {
@@ -169,10 +170,14 @@ Panel {
   property bool customDnsEditing: false
   property string customDnsText: ""
   property string customDnsError: ""
+  property var customDnsProfiles: []
+  property bool customDnsDropdownOpen: false
+  property string selectedCustomDnsId: ""
   property double egressIpFetchedAt: 0
 
   property bool configOpen: false
   property string configTab: "visibility"
+  property string vendorConfigTab: "speedtest"
   onConfigOpenChanged: {
     if (configOpen) {
       configIfaceDropdownOpen = false
@@ -220,11 +225,12 @@ Panel {
   onCfgShowDnsChanged: if (cfgShowDns) refreshDnsServers()
   property bool cfgEgressFetchEnabled: false
 
-  // Quality monitoring (embedded Nexthop) - privacy-first defaults.
+  // Quality & Traceroute monitoring (embedded Nexthop / Pathwatch) - privacy-first defaults.
   property bool qualityOpen: false
   property bool tracerouteOpen: false
-  readonly property bool subViewOpen: qualityOpen || tracerouteOpen
+  readonly property bool subViewOpen: qualityOpen || tracerouteOpen || configOpen
   property bool qCfgMonitoringEnabled: false
+  property bool trCfgMonitoringEnabled: false
   property bool qCfgMeteredCare: true
   property bool qCfgContentSpeed: false
   property bool qCfgNotifyOutage: true
@@ -436,18 +442,50 @@ Panel {
   ShellIpc {
     target: "fbnmtz.network-plus"
 
-    function open() { root.open() }
-    function close() { root.close() }
-    function show() { root.open() }
-    function hide() { root.close() }
-    function toggle() { root.toggle() }
-    function toggleNetwork() { root.toggleNetwork() }
+    function open(): void { root.open() }
+    function close(): void { root.close() }
+    function show(): void { root.open() }
+    function hide(): void { root.close() }
+    function toggle(): void { root.toggle() }
+    function toggleNetwork(): void { root.toggleNetwork() }
+    function showMain(): void {
+      root.qualityOpen = false
+      root.tracerouteOpen = false
+      root.configOpen = false
+      if (!root.opened) root.open()
+    }
+    function showQuality(): void {
+      root.configOpen = false
+      root.tracerouteOpen = false
+      root.qualityOpen = true
+      if (!root.opened) root.open()
+    }
+    function showTraceroute(): void {
+      root.configOpen = false
+      root.qualityOpen = false
+      root.tracerouteOpen = true
+      if (!root.opened) root.open()
+    }
+    function showSettings(tab: string, vendorTab: string): void {
+      root.qualityOpen = false
+      root.tracerouteOpen = false
+      if (tab && tab !== "") root.configTab = tab
+      if (vendorTab && vendorTab !== "") root.vendorConfigTab = vendorTab
+      root.configOpen = true
+      if (!root.opened) root.open()
+    }
+    function cardGeometry(): string {
+      if (!panel || !panel.visible) return ""
+      var r = panel.cardTarget
+      return Math.round(r.x) + "," + Math.round(r.y) + " " + Math.round(r.width) + "x" + Math.round(r.height)
+    }
     // Compat routes for configs that summon the centered cards through the
     // network target; both cards are their own plugins now.
-    function showQr() { root.summonWifiQr(true) }
-    function speedTest() { root.summonSpeedTest() }
-    function openCaptivePortal() { root.openCaptivePortal() }
-    function checkConnectivity() { root.checkConnectivity() }
+    function showQr(): void { root.summonWifiQr(true) }
+    function speedTest(): void { root.summonSpeedTest() }
+    function closeSpeedTest(): void { root.speedTestOverlayOpen = false }
+    function openCaptivePortal(): void { root.openCaptivePortal() }
+    function checkConnectivity(): void { root.checkConnectivity() }
   }
 
   function activateHeader() {
@@ -931,13 +969,96 @@ Panel {
   function openCustomDnsEditor() {
     customDnsError = ""
     customDnsText = ""
+    selectedCustomDnsId = ""
+    customDnsDropdownOpen = false
     customDnsEditing = true
   }
 
   function cancelCustomDnsEditor() {
     customDnsEditing = false
+    customDnsDropdownOpen = false
+    selectedCustomDnsId = ""
     customDnsError = ""
     customDnsText = ""
+  }
+
+  function formatCustomDnsServers(profile) {
+    if (!profile) return ""
+    var d1 = String(profile.dns1 || "").trim()
+    var d2 = String(profile.dns2 || "").trim()
+    return d2 !== "" ? (d1 + ", " + d2) : d1
+  }
+
+  function selectCustomDnsProfile(profile) {
+    if (!profile) return
+    selectedCustomDnsId = String(profile.id || "")
+    var d1 = String(profile.dns1 || "").trim()
+    var d2 = String(profile.dns2 || "").trim()
+    customDnsText = d2 !== "" ? (d1 + " " + d2) : d1
+    customDnsError = ""
+    customDnsDropdownOpen = false
+  }
+
+  function sanitizeCustomDnsProfiles(list) {
+    if (!Array.isArray(list)) return []
+    var out = []
+    var seen = {}
+    for (var i = 0; i < list.length && out.length < 20; i++) {
+      var item = list[i]
+      if (!item || typeof item !== "object") continue
+      var name = String(item.name || "").trim().slice(0, 40)
+      var d1 = String(item.dns1 || "").trim()
+      var d2 = String(item.dns2 || "").trim()
+      if (!name || !isValidIpv4(d1)) continue
+      if (d2 !== "" && !isValidIpv4(d2)) d2 = ""
+      var id = String(item.id || "").trim()
+      if (!id || seen[id]) id = "dns-" + (out.length + 1) + "-" + Date.now()
+      seen[id] = true
+      out.push({ id: id, name: name, dns1: d1, dns2: d2 })
+    }
+    return out
+  }
+
+  function saveCustomDnsProfile(id, rawName, rawDns1, rawDns2) {
+    var name = String(rawName || "").trim().slice(0, 40)
+    var d1 = String(rawDns1 || "").trim()
+    var d2 = String(rawDns2 || "").trim()
+    if (!name) return { ok: false, error: strings.t("network.dnsProfileNameRequired") }
+    if (!isValidIpv4(d1)) return { ok: false, error: strings.t("network.dnsCustomInvalid").arg(d1 || "DNS 1") }
+    if (d2 !== "" && !isValidIpv4(d2)) return { ok: false, error: strings.t("network.dnsCustomInvalid").arg(d2) }
+
+    var next = []
+    var existing = Array.isArray(customDnsProfiles) ? customDnsProfiles : []
+    var targetId = String(id || "").trim()
+    var updated = false
+    for (var i = 0; i < existing.length; i++) {
+      var cur = existing[i]
+      if (targetId !== "" && cur.id === targetId) {
+        next.push({ id: targetId, name: name, dns1: d1, dns2: d2 })
+        updated = true
+      } else {
+        next.push(cur)
+      }
+    }
+    if (!updated) {
+      if (next.length >= 20) return { ok: false, error: strings.t("network.dnsProfileLimitReached") }
+      next.push({ id: "dns-" + Date.now() + "-" + next.length, name: name, dns1: d1, dns2: d2 })
+    }
+    customDnsProfiles = next
+    saveConfig()
+    return { ok: true, error: "" }
+  }
+
+  function deleteCustomDnsProfile(id) {
+    var targetId = String(id || "")
+    var existing = Array.isArray(customDnsProfiles) ? customDnsProfiles : []
+    var next = []
+    for (var i = 0; i < existing.length; i++) {
+      if (existing[i].id !== targetId) next.push(existing[i])
+    }
+    if (selectedCustomDnsId === targetId) selectedCustomDnsId = ""
+    customDnsProfiles = next
+    saveConfig()
   }
 
   function submitCustomDns() {
@@ -1244,11 +1365,13 @@ Panel {
       showDns: cfgShowDns,
       showEgressIp: cfgShowEgressIp,
       egressFetchEnabled: cfgEgressFetchEnabled,
+      customDnsProfiles: customDnsProfiles,
       speedtestPublicIp: cfgSpeedtestPublicIp,
       speedtestProvider: cfgSpeedtestProvider,
       speedtestAsn: cfgSpeedtestAsn,
       speedtestSaveHistory: cfgSpeedtestSaveHistory,
       qualityMonitoringEnabled: qCfgMonitoringEnabled,
+      tracerouteMonitoringEnabled: trCfgMonitoringEnabled,
       meteredCare: qCfgMeteredCare,
       contentSpeed: qCfgContentSpeed,
       notifyOutage: qCfgNotifyOutage,
@@ -1277,13 +1400,15 @@ Panel {
     if (typeof c.showDns === "boolean") cfgShowDns = c.showDns
     if (typeof c.showEgressIp === "boolean") cfgShowEgressIp = c.showEgressIp
     if (typeof c.egressFetchEnabled === "boolean") cfgEgressFetchEnabled = c.egressFetchEnabled
+    if (Array.isArray(c.customDnsProfiles)) customDnsProfiles = sanitizeCustomDnsProfiles(c.customDnsProfiles)
     if (typeof c.speedtestPublicIp === "boolean") cfgSpeedtestPublicIp = c.speedtestPublicIp
     if (typeof c.speedtestProvider === "boolean") cfgSpeedtestProvider = c.speedtestProvider
     if (typeof c.speedtestAsn === "boolean") cfgSpeedtestAsn = c.speedtestAsn
     if (typeof c.speedtestSaveHistory === "boolean") cfgSpeedtestSaveHistory = c.speedtestSaveHistory
 
-    // Quality monitoring (privacy-first defaults when missing).
+    // Quality & Traceroute monitoring (privacy-first defaults when missing).
     if (typeof c.qualityMonitoringEnabled === "boolean") qCfgMonitoringEnabled = c.qualityMonitoringEnabled
+    if (typeof c.tracerouteMonitoringEnabled === "boolean") trCfgMonitoringEnabled = c.tracerouteMonitoringEnabled
     if (typeof c.meteredCare === "boolean") qCfgMeteredCare = c.meteredCare
     if (typeof c.contentSpeed === "boolean") qCfgContentSpeed = c.contentSpeed
     if (typeof c.notifyOutage === "boolean") qCfgNotifyOutage = c.notifyOutage
@@ -1312,6 +1437,11 @@ Panel {
     else if (key === "planUpMbps") qCfgPlanUpMbps = Math.max(0, Math.round(Number(value) || 0))
     else if (key === "historyDays") qCfgHistoryDays = Math.max(1, Math.min(90, Math.round(Number(value) || 7)))
     else if (key === "throughputWindowS") qCfgThroughputWindowS = Math.max(1, Math.min(60, Math.round(Number(value) || 3)))
+    saveConfig()
+  }
+
+  function setTracerouteMonitoringEnabled(enabled) {
+    trCfgMonitoringEnabled = !!enabled
     saveConfig()
   }
 
@@ -2360,7 +2490,7 @@ Panel {
     contentWidth: panel.fittedContentWidth(
       root.tracerouteOpen && tracerouteLoader.item && tracerouteLoader.item.devWidth > 0
         ? tracerouteLoader.item.devWidth
-        : Style.space(root.subViewOpen ? 640 : 480))
+        : Style.space((root.qualityOpen || root.tracerouteOpen) ? 640 : (root.configOpen ? 580 : 480)))
     contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
 
     // Catches all unhandled keys for keyboard navigation. AfterItem priority
@@ -2373,14 +2503,17 @@ Panel {
       anchors.fill: parent
       // Freeze the cursor model while an inline text input is active;
       // the TextField inside owns input until Esc/Enter/Cancel.
-      blocked: root.passwordSsid !== "" || (root.tracerouteOpen && !!tracerouteLoader.item && tracerouteLoader.item.inputActive)
+      blocked: root.passwordSsid !== ""
+        || customDnsField.activeFocus
+        || (root.tracerouteOpen && !!tracerouteLoader.item && tracerouteLoader.item.inputActive)
+        || (root.configOpen && !!settingsLoader.item && settingsLoader.item.inputActive)
 
       onMoveRequested: function(dx, dy) {
         if (root.tracerouteOpen) {
           if (tracerouteLoader.item) tracerouteLoader.item.handleMove(dx, dy)
           return
         }
-        if (root.qualityOpen) return
+        if (root.qualityOpen || root.configOpen) return
         if (!root.cursorActive) {
           root.cursorActive = true
           if (dy >= 0) return
@@ -2463,7 +2596,7 @@ Panel {
           if (tracerouteLoader.item) tracerouteLoader.item.handleActivate()
           return
         }
-        if (root.qualityOpen) return
+        if (root.qualityOpen || root.configOpen) return
         if (root.cursorActive) {
           if (root.focusSection === "header") root.activateHeader()
           else if (root.focusSection === "portal") root.openCaptivePortal()
@@ -2482,6 +2615,11 @@ Panel {
           root.qualityOpen = false
           return
         }
+        if (root.configOpen) {
+          if (settingsLoader.item && settingsLoader.item.handleBack()) return
+          root.configOpen = false
+          return
+        }
         root.close()
       }
       onTabRequested: function(direction) {
@@ -2489,7 +2627,7 @@ Panel {
           if (tracerouteLoader.item) tracerouteLoader.item.moveFocus(direction)
           return
         }
-        if (root.qualityOpen) return
+        if (root.qualityOpen || root.configOpen) return
         root.switchPanel(direction)
       }
       onTextKey: function(t) {
@@ -2497,7 +2635,7 @@ Panel {
           if (tracerouteLoader.item) tracerouteLoader.item.handleTextKey(t)
           return
         }
-        if (root.qualityOpen) return
+        if (root.qualityOpen || root.configOpen) return
         if (t === "r" || t === "R") root.refresh()
         else if (t === "w" || t === "W") root.toggleNetwork()
       }
@@ -2706,7 +2844,7 @@ Panel {
         height: item ? item.implicitHeight : 0
         active: root.qualityOpen
         visible: active
-        source: active ? Qt.resolvedUrl("vendor/nexthop/NexthopView.qml") : ""
+        source: active ? Qt.resolvedUrl("../vendor/nexthop/NexthopView.qml") : ""
         onLoaded: {
           item.width = Qt.binding(function() { return qualityLoader.width })
           item.bar = root.bar
@@ -2724,7 +2862,7 @@ Panel {
         height: item ? item.implicitHeight : 0
         active: root.tracerouteOpen
         visible: active
-        source: active ? Qt.resolvedUrl("vendor/traceroute/TracerouteView.qml") : ""
+        source: active ? Qt.resolvedUrl("../vendor/traceroute/TracerouteView.qml") : ""
         onLoaded: {
           item.width = Qt.binding(function() { return tracerouteLoader.width })
           item.bar = root.bar
@@ -2734,15 +2872,44 @@ Panel {
             var svc = root.bar && root.bar.shell ? root.bar.shell.serviceFor("fbnmtz.network-plus") : null
             return svc ? svc.tracerouteService : null
           })
+          item.monitoringEnabled = Qt.binding(function() { return root.trCfgMonitoringEnabled })
+          item.enableMonitoringRequested.connect(function() { root.setTracerouteMonitoringEnabled(true) })
           item.closeRequested.connect(function() { root.tracerouteOpen = false })
           item.restoreFocusRequested.connect(function() { keyCatcher.forceActiveFocus() })
+          item.openSettingsRequested.connect(function() {
+            root.tracerouteOpen = false
+            root.configTab = "vendor"
+            root.vendorConfigTab = "traceroute"
+            root.configOpen = true
+          })
+        }
+      }
+
+      Loader {
+        id: settingsLoader
+        width: parent.width
+        height: item ? item.implicitHeight : 0
+        active: root.configOpen
+        visible: active
+        source: active ? Qt.resolvedUrl("SettingsView.qml") : ""
+        onLoaded: {
+          item.width = Qt.binding(function() { return settingsLoader.width })
+          item.bar = root.bar
+          item.strings = strings
+          item.host = root
+          item.hostPanel = panel
+          item.pathService = Qt.binding(function() {
+            var svc = root.bar && root.bar.shell ? root.bar.shell.serviceFor("fbnmtz.network-plus") : null
+            return svc ? svc.tracerouteService : null
+          })
+          item.closeRequested.connect(function() { root.configOpen = false })
         }
       }
 
       Item {
         id: ifaceSelector
         width: parent.width
-        visible: !root.subViewOpen && root.availableInterfaces.length > 1 && !root.configOpen
+        visible: !root.subViewOpen && root.availableInterfaces.length > 1
         implicitHeight: useDropdown ? ifaceDropdown.implicitHeight : ifaceButtonsRow.implicitHeight
 
         readonly property bool useDropdown: ifaceButtonsRow.implicitWidth > width && width > 0
@@ -2842,503 +3009,9 @@ Panel {
         }
       }
 
-      PanelSeparator {
-        visible: root.configOpen && !root.subViewOpen
-        foreground: root.bar.foreground
-      }
-
-      Column {
-        visible: root.configOpen && !root.subViewOpen
-        width: parent.width
-        spacing: Style.space(8)
-
-        PanelSectionHeader {
-          text: strings.t("network.settings")
-          foreground: root.bar.foreground
-          fontFamily: root.bar.fontFamily
-        }
-
-        Text {
-          visible: root.depMissing("nmcli") || root.depMissing("ip") || root.depMissing("jq")
-          textFormat: Text.PlainText
-          text: strings.t("network.baseDepsMissing").arg([root.depMissing("nmcli") ? "nmcli" : "", root.depMissing("ip") ? "ip" : "", root.depMissing("jq") ? "jq" : ""].filter(function(x){return !!x}).join(", "))
-          color: root.bar.urgent
-          opacity: 0.9
-          font.family: root.bar.fontFamily
-          font.pixelSize: Style.font.caption
-          wrapMode: Text.Wrap
-          width: parent.width
-        }
-
-        RowLayout {
-          width: parent.width
-          spacing: Style.space(6)
-
-          Button {
-            text: strings.t("network.visibleInfo")
-            bordered: true
-            active: root.configTab === "visibility"
-            foreground: root.bar.foreground
-            fontFamily: root.bar.fontFamily
-            fontSize: Style.font.caption
-            horizontalPadding: Style.space(10)
-            verticalPadding: Style.space(4)
-            onClicked: root.configTab = "visibility"
-          }
-          Button {
-            text: strings.t("network.networkConfig")
-            bordered: true
-            active: root.configTab === "network"
-            foreground: root.bar.foreground
-            fontFamily: root.bar.fontFamily
-            fontSize: Style.font.caption
-            horizontalPadding: Style.space(10)
-            verticalPadding: Style.space(4)
-            onClicked: root.configTab = "network"
-          }
-          Button {
-            text: strings.t("network.speedTestPrivacy")
-            bordered: true
-            active: root.configTab === "speedtest"
-            foreground: root.bar.foreground
-            fontFamily: root.bar.fontFamily
-            fontSize: Style.font.caption
-            horizontalPadding: Style.space(10)
-            verticalPadding: Style.space(4)
-            onClicked: root.configTab = "speedtest"
-          }
-          Button {
-            text: strings.t("network.quality")
-            bordered: true
-            active: root.configTab === "quality"
-            foreground: root.bar.foreground
-            fontFamily: root.bar.fontFamily
-            fontSize: Style.font.caption
-            horizontalPadding: Style.space(10)
-            verticalPadding: Style.space(4)
-            onClicked: root.configTab = "quality"
-          }
-
-          Item { Layout.fillWidth: true }
-
-          PanelActionButton {
-            iconText: "󰅖"
-            tooltipText: strings.t("network.closeConfig")
-            foreground: root.bar.foreground
-            fontFamily: root.bar.fontFamily
-            fontSize: Style.font.subtitle
-            Layout.alignment: Qt.AlignVCenter
-            onClicked: root.configOpen = false
-          }
-        }
-
-        Column {
-          visible: root.configTab === "visibility"
-          width: parent.width
-          spacing: Style.space(6)
-
-          ConfigToggleRow { label: strings.t("network.ping") + " / " + strings.t("network.packetLoss"); checked: root.cfgShowPing; onToggled: { root.cfgShowPing = !root.cfgShowPing; root.saveConfig() } }
-          ConfigToggleRow { label: strings.t("network.receiving") + " / " + strings.t("network.sending"); checked: root.cfgShowRates; onToggled: { root.cfgShowRates = !root.cfgShowRates; root.saveConfig() } }
-          ConfigToggleRow { label: strings.t("network.downloaded") + " / " + strings.t("network.uploaded"); checked: root.cfgShowTransfer; onToggled: { root.cfgShowTransfer = !root.cfgShowTransfer; root.saveConfig() } }
-          ConfigToggleRow { label: strings.t("network.ipAddress") + " / " + strings.t("network.netmask"); checked: root.cfgShowIp; onToggled: { root.cfgShowIp = !root.cfgShowIp; root.cfgShowNetmask = root.cfgShowIp; root.saveConfig() } }
-          ConfigToggleRow { label: strings.t("network.gateway"); checked: root.cfgShowGateway; onToggled: { root.cfgShowGateway = !root.cfgShowGateway; root.saveConfig() } }
-          ConfigToggleRow { label: strings.t("network.interface") + " / " + strings.t("network.macAddress"); checked: root.cfgShowInterface; onToggled: { root.cfgShowInterface = !root.cfgShowInterface; root.cfgShowMac = root.cfgShowInterface; root.saveConfig() } }
-          ConfigToggleRow { label: strings.t("network.dns"); checked: root.cfgShowDns; onToggled: { root.cfgShowDns = !root.cfgShowDns; root.saveConfig() } }
-          ConfigToggleRow { label: strings.t("network.egressIp"); checked: root.cfgShowEgressIp; onToggled: { root.cfgShowEgressIp = !root.cfgShowEgressIp; root.saveConfig() } }
-        }
-
-        Column {
-          visible: root.configTab === "network"
-          width: parent.width
-          spacing: Style.space(10)
-
-          
-
-          PanelSeparator { foreground: root.bar.foreground }
-
-          ConfigToggleRow {
-            label: strings.t("network.publicIpLookup")
-            checked: root.cfgEgressFetchEnabled
-            onToggled: { root.cfgEgressFetchEnabled = !root.cfgEgressFetchEnabled; root.saveConfig() }
-          }
-
-          Button {
-            visible: root.cfgEgressFetchEnabled
-            width: parent.width
-            text: strings.t("network.egressIpFetch")
-            bordered: true
-            foreground: root.bar.foreground
-            fontFamily: root.bar.fontFamily
-            fontSize: Style.font.caption
-            horizontalPadding: Style.space(10)
-            verticalPadding: Style.space(4)
-            onClicked: root.refreshEgressIp(true)
-          }
-
-          PanelSeparator { foreground: root.bar.foreground }
-
-          Text {
-            textFormat: Text.PlainText
-            text: strings.t("network.configInterface")
-            color: root.bar.foreground
-            opacity: 0.75
-            font.family: root.bar.fontFamily
-            font.pixelSize: Style.font.caption
-            font.bold: true
-          }
-
-          Button {
-            width: parent.width
-            text: (root.configIface || "--") + (root.configIfaceDropdownOpen ? "  ▴" : "  ▾")
-            iconText: "󰛳"
-            bordered: true
-            active: true
-            foreground: root.bar.foreground
-            fontFamily: root.bar.fontFamily
-            fontSize: Style.font.caption
-            horizontalPadding: Style.space(10)
-            verticalPadding: Style.space(6)
-            onClicked: {
-              root.configIfaceDropdownOpen = !root.configIfaceDropdownOpen
-              if (root.configIfaceDropdownOpen) root.refreshConfigInterfaces()
-            }
-          }
-
-          Column {
-            width: parent.width
-            visible: root.configIfaceDropdownOpen
-            spacing: Style.space(2)
-
-            Repeater {
-              model: root.configInterfaces
-              delegate: Button {
-                required property var modelData
-                readonly property bool selected: root.configIface === modelData.name
-                width: parent ? parent.width : 0
-                text: modelData.name + (modelData.state ? " (" + modelData.state + ")" : "")
-                iconText: "󰛳"
-                bordered: true
-                active: selected
-                foreground: root.bar.foreground
-                fontFamily: root.bar.fontFamily
-                fontSize: Style.font.caption
-                horizontalPadding: Style.space(10)
-                verticalPadding: Style.space(4)
-                onClicked: {
-                  root.configIface = modelData.name
-                  root.configIfaceDropdownOpen = false
-                }
-              }
-            }
-          }
-          
-          Text {
-            textFormat: Text.PlainText
-            text: strings.t("network.manualIpTitle")
-            color: root.bar.foreground
-            opacity: 0.75
-            font.family: root.bar.fontFamily
-            font.pixelSize: Style.font.caption
-            font.bold: true
-          }
-
-          RowLayout {
-            width: parent.width
-            spacing: Style.space(6)
-
-            Button {
-              Layout.fillWidth: true
-              text: strings.t("network.modeDhcp")
-              bordered: true
-              active: root.ipMode === "dhcp"
-              foreground: root.bar.foreground
-              fontFamily: root.bar.fontFamily
-              fontSize: Style.font.caption
-              horizontalPadding: Style.space(10)
-              verticalPadding: Style.space(4)
-              onClicked: root.ipMode = "dhcp"
-            }
-            Button {
-              Layout.fillWidth: true
-              text: strings.t("network.modeManual")
-              bordered: true
-              active: root.ipMode === "manual"
-              foreground: root.bar.foreground
-              fontFamily: root.bar.fontFamily
-              fontSize: Style.font.caption
-              horizontalPadding: Style.space(10)
-              verticalPadding: Style.space(4)
-              onClicked: root.ipMode = "manual"
-            }
-          }
-
-          GridLayout {
-            visible: root.ipMode === "manual"
-            width: parent.width
-            columns: 2
-            columnSpacing: Style.space(8)
-            rowSpacing: Style.space(6)
-
-            InfoLabel { text: strings.t("network.manualIpAddress") }
-            TextField {
-              Layout.fillWidth: true
-              placeholderText: "192.168.1.10"
-              font.family: Style.font.family
-              font.pixelSize: Style.font.body
-              foreground: root.bar.foreground
-              horizontalPadding: Style.spacing.controlGap
-              verticalPadding: Style.spacing.controlPaddingY
-              text: root.manualIpAddress
-              onTextChanged: if (text !== root.manualIpAddress) root.manualIpAddress = text
-            }
-
-            InfoLabel { text: strings.t("network.manualPrefix") }
-            TextField {
-              Layout.fillWidth: true
-              placeholderText: "24"
-              font.family: Style.font.family
-              font.pixelSize: Style.font.body
-              foreground: root.bar.foreground
-              horizontalPadding: Style.spacing.controlGap
-              verticalPadding: Style.spacing.controlPaddingY
-              text: root.manualPrefix
-              onTextChanged: if (text !== root.manualPrefix) root.manualPrefix = text
-            }
-
-            InfoLabel { text: strings.t("network.manualGateway") }
-            TextField {
-              Layout.fillWidth: true
-              placeholderText: "192.168.1.1"
-              font.family: Style.font.family
-              font.pixelSize: Style.font.body
-              foreground: root.bar.foreground
-              horizontalPadding: Style.spacing.controlGap
-              verticalPadding: Style.spacing.controlPaddingY
-              text: root.manualGateway
-              onTextChanged: if (text !== root.manualGateway) root.manualGateway = text
-            }
-
-            InfoLabel { text: strings.t("network.manualDns") }
-            TextField {
-              Layout.fillWidth: true
-              placeholderText: "1.1.1.1,8.8.8.8"
-              font.family: Style.font.family
-              font.pixelSize: Style.font.body
-              foreground: root.bar.foreground
-              horizontalPadding: Style.spacing.controlGap
-              verticalPadding: Style.spacing.controlPaddingY
-              text: root.manualDns
-              onTextChanged: if (text !== root.manualDns) root.manualDns = text
-            }
-          }
-
-          Text {
-            visible: root.manualIpError !== ""
-            text: root.manualIpError
-            textFormat: Text.PlainText
-            color: root.bar.urgent
-            font.family: root.bar.fontFamily
-            font.pixelSize: Style.font.caption
-            wrapMode: Text.Wrap
-            width: parent.width
-          }
-
-          Text {
-            textFormat: Text.PlainText
-            text: strings.t("network.applyTarget").arg(root.configIface || root.effectiveInterface || "--")
-            color: root.bar.foreground
-            opacity: 0.7
-            font.family: root.bar.fontFamily
-            font.pixelSize: Style.font.caption
-            wrapMode: Text.Wrap
-            width: parent.width
-          }
-
-          Button {
-            width: parent.width
-            text: root.ipMode === "dhcp" ? strings.t("network.applyDhcp") : strings.t("network.manualIpApply")
-            bordered: true
-            active: true
-            foreground: root.bar.foreground
-            fontFamily: root.bar.fontFamily
-            fontSize: Style.font.caption
-            horizontalPadding: Style.space(10)
-            verticalPadding: Style.space(6)
-            onClicked: root.requestApplyNetworkMode()
-          }
-
-          Column {
-            visible: root.confirmApplyOpen
-            width: parent.width
-            spacing: Style.space(6)
-
-            Text {
-              textFormat: Text.PlainText
-              text: strings.t("network.confirmApplyTitle")
-              color: root.bar.foreground
-              font.family: root.bar.fontFamily
-              font.pixelSize: Style.font.caption
-              font.bold: true
-              wrapMode: Text.Wrap
-              width: parent.width
-            }
-            Text {
-              textFormat: Text.PlainText
-              text: strings.t("network.confirmApplyBody").arg(root.pendingApplyConnection || "--").arg(root.pendingApplyIface || "--")
-              color: root.bar.foreground
-              opacity: 0.85
-              font.family: root.bar.fontFamily
-              font.pixelSize: Style.font.caption
-              wrapMode: Text.Wrap
-              width: parent.width
-            }
-            Row {
-              width: parent.width
-              spacing: Style.space(6)
-              Button {
-                text: strings.t("network.confirmApply")
-                bordered: true
-                active: true
-                foreground: root.bar.foreground
-                fontFamily: root.bar.fontFamily
-                fontSize: Style.font.caption
-                horizontalPadding: Style.space(10)
-                verticalPadding: Style.space(4)
-                onClicked: root.applyNetworkModeConfirmed()
-              }
-              Button {
-                text: strings.t("common.cancel")
-                bordered: true
-                foreground: root.bar.foreground
-                fontFamily: root.bar.fontFamily
-                fontSize: Style.font.caption
-                horizontalPadding: Style.space(10)
-                verticalPadding: Style.space(4)
-                onClicked: root.confirmApplyOpen = false
-              }
-            }
-          }
-        }
-
-        Column {
-          visible: root.configTab === "speedtest"
-          width: parent.width
-          spacing: Style.space(6)
-
-          Text {
-            visible: root.depMissing("curl") || root.depMissing("python3")
-            textFormat: Text.PlainText
-            text: strings.t("network.missingDeps").arg([root.depMissing("curl") ? "curl" : "", root.depMissing("python3") ? "python3" : ""].filter(function(x){return !!x}).join(", "))
-            color: root.bar.urgent
-            opacity: 0.9
-            font.family: root.bar.fontFamily
-            font.pixelSize: Style.font.caption
-            wrapMode: Text.Wrap
-            width: parent.width
-          }
-
-          ConfigToggleRow { label: strings.t("network.speedtestCollectPublicIp"); checked: root.cfgSpeedtestPublicIp; onToggled: { root.cfgSpeedtestPublicIp = !root.cfgSpeedtestPublicIp; root.saveConfig() } }
-          ConfigToggleRow { label: strings.t("network.speedtestCollectProvider"); checked: root.cfgSpeedtestProvider; onToggled: { root.cfgSpeedtestProvider = !root.cfgSpeedtestProvider; root.saveConfig() } }
-          ConfigToggleRow { label: strings.t("network.speedtestCollectAsn"); checked: root.cfgSpeedtestAsn; onToggled: { root.cfgSpeedtestAsn = !root.cfgSpeedtestAsn; root.saveConfig() } }
-
-          Text {
-            visible: root.cfgSpeedtestPublicIp || root.cfgSpeedtestProvider || root.cfgSpeedtestAsn
-            textFormat: Text.PlainText
-            text: strings.t("network.externalLookupWarning")
-            color: root.bar.urgent
-            opacity: 0.9
-            font.family: root.bar.fontFamily
-            font.pixelSize: Style.font.caption
-            wrapMode: Text.Wrap
-            width: parent.width
-          }
-
-          ConfigToggleRow { label: strings.t("network.speedtestSaveHistoryLabel"); checked: root.cfgSpeedtestSaveHistory; onToggled: { root.cfgSpeedtestSaveHistory = !root.cfgSpeedtestSaveHistory; root.saveConfig() } }
-
-          Row {
-            visible: root.confirmClearSpeedHistory
-            width: parent.width
-            spacing: Style.space(8)
-
-            Text {
-              Layout.fillWidth: true
-              width: parent.width * 0.6
-              textFormat: Text.PlainText
-              text: strings.t("network.clearHistoryPrompt")
-              color: root.bar.foreground
-              font.family: root.bar.fontFamily
-              font.pixelSize: Style.font.caption
-              wrapMode: Text.Wrap
-            }
-            Button {
-              text: strings.t("network.clearNow")
-              bordered: true
-              active: true
-              foreground: root.bar.foreground
-              fontFamily: root.bar.fontFamily
-              fontSize: Style.font.caption
-              horizontalPadding: Style.space(10)
-              verticalPadding: Style.space(4)
-              onClicked: root.clearSpeedTestHistory()
-            }
-            Button {
-              text: strings.t("common.cancel")
-              bordered: true
-              foreground: root.bar.foreground
-              fontFamily: root.bar.fontFamily
-              fontSize: Style.font.caption
-              horizontalPadding: Style.space(10)
-              verticalPadding: Style.space(4)
-              onClicked: root.confirmClearSpeedHistory = false
-            }
-          }
-        }
-
-        Column {
-          visible: root.configTab === "quality"
-          width: parent.width
-          spacing: Style.space(8)
-
-          ConfigToggleRow {
-            label: strings.t("network.qualityMonitoringEnable")
-            checked: root.qCfgMonitoringEnabled
-            onToggled: { root.setQualitySetting("qualityMonitoringEnabled", !root.qCfgMonitoringEnabled) }
-          }
-
-          ConfigToggleRow {
-            label: strings.t("network.qualityAutoSpeed")
-            checked: root.qCfgContentSpeed
-            onToggled: { root.setQualitySetting("contentSpeed", !root.qCfgContentSpeed) }
-          }
-
-          ConfigToggleRow {
-            label: strings.t("network.qualityNotifyOutages")
-            checked: root.qCfgNotifyOutage
-            onToggled: { root.setQualitySetting("notifyOutage", !root.qCfgNotifyOutage) }
-          }
-
-          ConfigToggleRow {
-            label: strings.t("network.qualityUpdateCheck")
-            checked: root.qCfgUpdateCheck
-            onToggled: { root.setQualitySetting("updateCheck", !root.qCfgUpdateCheck) }
-          }
-
-          Text {
-            textFormat: Text.PlainText
-            width: parent.width
-            wrapMode: Text.WordWrap
-            text: strings.t("network.qualitySettingsHint")
-            color: root.bar.foreground
-            opacity: 0.6
-            font.family: root.bar.fontFamily
-            font.pixelSize: Style.font.caption
-          }
-        }
-      }
-
       Button {
         id: portalAction
-        visible: !root.subViewOpen && root.hasCaptivePortal && !root.configOpen
+        visible: !root.subViewOpen && root.hasCaptivePortal
         width: parent.width
         text: strings.t("network.openCaptivePortal")
         iconText: "󰏌"
@@ -3776,6 +3449,76 @@ Panel {
           width: parent.width
           spacing: Style.space(6)
 
+          // Saved custom DNS profiles dropdown (when at least one profile is configured).
+          Column {
+            visible: root.customDnsProfiles.length > 0
+            width: parent.width
+            spacing: Style.space(4)
+
+            Button {
+              id: customDnsDropdownBtn
+              width: parent.width
+              readonly property var selectedProfile: {
+                var list = root.customDnsProfiles || []
+                for (var i = 0; i < list.length; i++) {
+                  if (list[i].id === root.selectedCustomDnsId) return list[i]
+                }
+                return null
+              }
+              text: (selectedProfile
+                ? (selectedProfile.name + " (" + root.formatCustomDnsServers(selectedProfile) + ")")
+                : strings.t("network.dnsSelectProfile"))
+                + (root.customDnsDropdownOpen ? "  ▴" : "  ▾")
+              iconText: "󰖟"
+              bordered: true
+              active: !!selectedProfile
+              foreground: root.bar.foreground
+              fontFamily: root.bar.fontFamily
+              fontSize: Style.font.caption
+              horizontalPadding: Style.space(10)
+              verticalPadding: Style.space(6)
+              onClicked: root.customDnsDropdownOpen = !root.customDnsDropdownOpen
+            }
+
+            Rectangle {
+              visible: root.customDnsDropdownOpen
+              width: parent.width
+              radius: Style.cornerRadius
+              color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.04)
+              border.width: 1
+              border.color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.1)
+              implicitHeight: dnsProfileListCol.implicitHeight + Style.space(8)
+
+              Column {
+                id: dnsProfileListCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Style.space(4)
+                spacing: Style.space(3)
+
+                Repeater {
+                  model: root.customDnsProfiles
+                  delegate: Button {
+                    required property var modelData
+                    readonly property bool selected: root.selectedCustomDnsId === modelData.id
+                    width: dnsProfileListCol.width
+                    text: modelData.name + " (" + root.formatCustomDnsServers(modelData) + ")"
+                    iconText: "󰖟"
+                    bordered: true
+                    active: selected
+                    foreground: root.bar.foreground
+                    fontFamily: root.bar.fontFamily
+                    fontSize: Style.font.caption
+                    horizontalPadding: Style.space(10)
+                    verticalPadding: Style.space(4)
+                    onClicked: root.selectCustomDnsProfile(modelData)
+                  }
+                }
+              }
+            }
+          }
+
           TextField {
             id: customDnsField
             width: parent.width
@@ -3786,7 +3529,12 @@ Panel {
             horizontalPadding: Style.spacing.controlGap
             verticalPadding: Style.spacing.controlPaddingY
             text: root.customDnsText
-            onTextChanged: if (text !== root.customDnsText) root.customDnsText = text
+            onTextChanged: {
+              if (text !== root.customDnsText) {
+                root.customDnsText = text
+                root.selectedCustomDnsId = ""
+              }
+            }
             onAccepted: root.submitCustomDns()
             Keys.onEscapePressed: root.cancelCustomDnsEditor()
             onVisibleChanged: if (visible) Qt.callLater(forceActiveFocus)
@@ -4674,38 +4422,6 @@ Panel {
     onLoadFailed: {
       root.hiddenSsids = []
       root.rebuildWifiRows()
-    }
-  }
-
-  component ConfigToggleRow: Item {
-    id: toggleRow
-    property string label: ""
-    property bool checked: false
-    signal toggled()
-    width: parent ? parent.width : 0
-    implicitHeight: Math.max(labelText.implicitHeight, toggleSwitch.implicitHeight)
-
-    Text {
-      id: labelText
-      anchors.left: parent.left
-      anchors.right: toggleSwitch.left
-      anchors.rightMargin: Style.space(12)
-      anchors.verticalCenter: parent.verticalCenter
-      textFormat: Text.PlainText
-      text: toggleRow.label
-      color: root.bar.foreground
-      font.family: root.bar.fontFamily
-      font.pixelSize: Style.font.bodySmall
-      elide: Text.ElideRight
-    }
-
-    ToggleSwitch {
-      id: toggleSwitch
-      anchors.right: parent.right
-      anchors.verticalCenter: parent.verticalCenter
-      checked: toggleRow.checked
-      foreground: root.bar.foreground
-      onToggled: toggleRow.toggled()
     }
   }
 
